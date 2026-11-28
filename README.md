@@ -2,6 +2,20 @@
 
 Software for credit card selling agencies whose agents sell through **GroMo**. It handles everything around GroMo: leads, calling, sharing GroMo links on WhatsApp, tracking sales, team earnings and payouts. AI helps on every step.
 
+## Screenshots
+
+| Dashboard | Leads |
+|---|---|
+| ![Dashboard](docs/screens/dashboard.png) | ![Leads](docs/screens/leads.png) |
+
+| Sales | Earnings |
+|---|---|
+| ![Sales](docs/screens/sales.png) | ![Earnings](docs/screens/earnings.png) |
+
+| AI Assistant | Calling on a phone | Agent dashboard on a phone |
+|---|---|---|
+| ![AI Assistant](docs/screens/ai.png) | <img src="docs/screens/mobile-calling.png" width="240" alt="Calling on a phone"> | <img src="docs/screens/mobile-dashboard.png" width="240" alt="Agent dashboard on a phone"> |
+
 ## Features
 
 | Area | What it does |
