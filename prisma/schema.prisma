@@ -1,0 +1,216 @@
+// GroMo Agency CRM — data model
+// String "enum" fields are validated in src/lib/constants.ts (SQLite has no native enums).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  passwordHash  String
+  role          String    @default("AGENT") // ADMIN | TEAM_LEADER | AGENT
+  phone         String?
+  gromoId       String?   // agent's GroMo partner id
+  payoutShare   Int       @default(70) // % of GroMo earning paid to agent
+  active        Boolean   @default(true)
+  leaderId      String?
+  leader        User?     @relation("Team", fields: [leaderId], references: [id])
+  members       User[]    @relation("Team")
+  failedLogins  Int       @default(0)
+  lockedUntil   DateTime?
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions      Session[]
+  leads         Lead[]       @relation("AssignedLeads")
+  activities    Activity[]
+  sales         Sale[]
+  links         ProductLink[]
+  targets       Target[]
+  payouts       Payout[]
+  auditLogs     AuditLog[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Lead {
+  id             String    @id @default(cuid())
+  name           String
+  phoneEnc       String    // AES-256-GCM encrypted
+  phoneHash      String    @unique // HMAC for duplicate check
+  phoneLast4     String
+  city           String?
+  monthlyIncome  Int?
+  employment     String?   // SALARIED | SELF_EMPLOYED | BUSINESS | STUDENT | OTHER
+  cibil          Int?
+  age            Int?
+  existingCards  Int?
+  source         String?   // CSV, Facebook, Website, Referral, Manual
+  status         String    @default("NEW")
+  assignedToId   String?
+  assignedTo     User?     @relation("AssignedLeads", fields: [assignedToId], references: [id])
+  score          Int?
+  scoreLabel     String?   // HOT | WARM | COLD
+  scoreReason    String?
+  nextFollowUpAt DateTime?
+  lastContactAt  DateTime?
+  callAttempts   Int       @default(0)
+  consent        Boolean   @default(false)
+  consentAt      DateTime?
+  dnc            Boolean   @default(false) // do-not-call
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  activities     Activity[]
+  sales          Sale[]
+
+  @@index([assignedToId, status])
+  @@index([nextFollowUpAt])
+  @@index([status])
+}
+
+model Activity {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  type      String   // CALL | WHATSAPP | NOTE | STATUS | LINK | FOLLOWUP | ASSIGN
+  outcome   String?  // CONNECTED | NO_ANSWER | BUSY | SWITCHED_OFF | WRONG_NUMBER | CALLBACK
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  name        String
+  bank        String
+  category    String   @default("CREDIT_CARD")
+  joiningFee  Int      @default(0)
+  annualFee   Int      @default(0)
+  minIncome   Int      @default(0) // monthly, rupees
+  minCibil    Int      @default(0)
+  minAge      Int      @default(18)
+  maxAge      Int      @default(65)
+  employment  String   @default("SALARIED,SELF_EMPLOYED,BUSINESS") // comma list
+  cities      String   @default("ALL") // comma list or ALL
+  ltf         Boolean  @default(false) // lifetime free
+  highlights  String   @default("") // one per line
+  commission  Int      @default(0) // GroMo payout per approval, rupees
+  defaultLink String?
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  links       ProductLink[]
+  sales       Sale[]
+}
+
+model ProductLink {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+
+  @@unique([userId, productId])
+}
+
+model Sale {
+  id          String    @id @default(cuid())
+  leadId      String
+  lead        Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product   @relation(fields: [productId], references: [id])
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  status      String    @default("LINK_SENT") // LINK_SENT | APPLIED | APPROVED | REJECTED
+  channel     String    @default("WHATSAPP")
+  earning     Int       @default(0) // GroMo payout received (agency)
+  agentPayout Int       @default(0) // computed share for agent
+  reference   String?   // GroMo application / lead id
+  source      String    @default("MANUAL") // MANUAL | REPORT
+  sentAt      DateTime  @default(now())
+  appliedAt   DateTime?
+  decidedAt   DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId, status])
+  @@index([status, decidedAt])
+}
+
+model Target {
+  id          String @id @default(cuid())
+  userId      String
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  month       String // YYYY-MM
+  callsPerDay Int    @default(60)
+  sales       Int    @default(20)
+  earning     Int    @default(0)
+
+  @@unique([userId, month])
+}
+
+model Payout {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  month     String
+  amount    Int
+  note      String?
+  paidAt    DateTime @default(now())
+  paidById  String
+
+  @@index([userId, month])
+}
+
+model Template {
+  id        String   @id @default(cuid())
+  name      String
+  body      String   // placeholders: {name} {card} {bank} {link} {agent}
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String?
+  entityId  String?
+  meta      String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId])
+}
+
+model Setting {
+  key   String @id
+  value String
+}

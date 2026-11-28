@@ -1,0 +1,303 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { toast } from "sonner";
+import { Check, Copy, CreditCard, ExternalLink, Pencil, Plus, Search, ShieldCheck, Sparkles, X, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/misc";
+import { cn } from "@/components/ui/cn";
+import { EMPLOYMENT, EMPLOYMENT_LABEL, type Employment } from "@/lib/constants";
+import { formatINR } from "@/lib/format";
+import { matchCards, type CardMatch } from "@/lib/eligibility";
+import { saveMyLinkAction, toggleProductAction, upsertProductAction, type ProductInput } from "./actions";
+
+export type CardItem = {
+  id: string; name: string; bank: string; joiningFee: number; annualFee: number; minIncome: number; minCibil: number;
+  minAge: number; maxAge: number; employment: string; cities: string; ltf: boolean; highlights: string; commission: number;
+  defaultLink: string | null; active: boolean;
+};
+
+const fee = (n: number) => (n === 0 ? "Free" : formatINR(n));
+
+export function CardsView({ cards, myLinks, isAdmin }: { cards: CardItem[]; myLinks: Record<string, string>; isAdmin: boolean }) {
+  const [q, setQ] = useState("");
+  const [bank, setBank] = useState("");
+  const [ltfOnly, setLtfOnly] = useState(false);
+  const [editing, setEditing] = useState<CardItem | "new" | null>(null);
+  const banks = useMemo(() => [...new Set(cards.map((c) => c.bank))].sort(), [cards]);
+  const list = cards.filter(
+    (c) =>
+      (!bank || c.bank === bank) &&
+      (!ltfOnly || c.ltf) &&
+      (!q || `${c.bank} ${c.name} ${c.highlights}`.toLowerCase().includes(q.toLowerCase())),
+  );
+
+  return (
+    <div className="space-y-6">
+      <EligibilityChecker cards={cards.filter((c) => c.active)} />
+
+      <section aria-labelledby="catalog">
+        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 id="catalog" className="text-[15px] font-semibold">Card catalog <span className="tnum font-normal text-fg-subtle">({list.length})</span></h2>
+          {isAdmin && <Button size="sm" onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> Naya card</Button>}
+        </div>
+        <div className="mb-4 grid gap-2 sm:grid-cols-[1fr_200px_auto]">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Card, bank ya benefit search karein" className="pl-9" aria-label="Search cards" />
+          </div>
+          <Select value={bank} onChange={(e) => setBank(e.target.value)} aria-label="Bank filter">
+            <option value="">Sabhi banks</option>
+            {banks.map((b) => <option key={b}>{b}</option>)}
+          </Select>
+          <label className="flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-border-strong bg-surface px-3 text-sm">
+            <input type="checkbox" checked={ltfOnly} onChange={(e) => setLtfOnly(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
+            Sirf lifetime free
+          </label>
+        </div>
+        {list.length === 0 ? (
+          <Card><EmptyState icon={CreditCard} title="Koi card nahi mila" description="Filter badal kar dekhein." /></Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {list.map((c) => (
+              <ProductCard key={c.id} card={c} link={myLinks[c.id]} isAdmin={isAdmin} onEdit={() => setEditing(c)} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {isAdmin && editing && <ProductDialog card={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function EligibilityChecker({ cards }: { cards: CardItem[] }) {
+  const [f, setF] = useState({ income: "", cibil: "", employment: "SALARIED", city: "", age: "" });
+  const [results, setResults] = useState<CardMatch[] | null>(null);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
+  const check = () => {
+    const n = (v: string) => (v.trim() === "" ? null : Number(v));
+    setResults(matchCards({ monthlyIncome: n(f.income), cibil: n(f.cibil), employment: f.employment || null, city: f.city || null, age: n(f.age) }, cards));
+  };
+  const eligible = results?.filter((r) => r.eligible) ?? [];
+  const blocked = results?.filter((r) => !r.eligible) ?? [];
+  return (
+    <Card>
+      <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" aria-hidden /> Eligibility checker</span>} description="Customer ki jaankari daalo, turant dekho kaunse cards fit hain" />
+      <CardBody>
+        <form onSubmit={(e) => { e.preventDefault(); check(); }} className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          <Field label="Income / month" htmlFor="e-inc"><Input id="e-inc" type="number" inputMode="numeric" min={0} value={f.income} onChange={set("income")} placeholder="35000" /></Field>
+          <Field label="CIBIL" htmlFor="e-cibil"><Input id="e-cibil" type="number" inputMode="numeric" min={300} max={900} value={f.cibil} onChange={set("cibil")} placeholder="730" /></Field>
+          <Field label="Employment" htmlFor="e-emp">
+            <Select id="e-emp" value={f.employment} onChange={set("employment")}>
+              {EMPLOYMENT.map((e) => <option key={e} value={e}>{EMPLOYMENT_LABEL[e]}</option>)}
+            </Select>
+          </Field>
+          <Field label="City" htmlFor="e-city"><Input id="e-city" value={f.city} onChange={set("city")} placeholder="Jaipur" /></Field>
+          <Field label="Age" htmlFor="e-age"><Input id="e-age" type="number" inputMode="numeric" min={18} max={80} value={f.age} onChange={set("age")} placeholder="28" /></Field>
+          <div className="col-span-2 flex items-end md:col-span-1">
+            <Button type="submit" className="w-full">Check karo</Button>
+          </div>
+        </form>
+        {results && (
+          <div className="animate-in mt-5 space-y-4">
+            <p className="text-sm text-fg-muted">
+              <span className="tnum font-semibold text-success">{eligible.length}</span> cards eligible
+              {blocked.length > 0 && <>, <span className="tnum">{blocked.length}</span> nahi</>}
+            </p>
+            {eligible.length > 0 && (
+              <ul className="grid gap-2 md:grid-cols-2">
+                {eligible.slice(0, 6).map((r, i) => (
+                  <li key={r.card.id} className={cn("rounded-xl border px-4 py-3", i === 0 ? "border-primary/40 bg-primary-soft/50" : "border-border")}>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="min-w-0 truncate text-sm font-medium">
+                        {i === 0 && <Sparkles className="mr-1 inline h-3.5 w-3.5 text-primary" aria-label="Best fit" />}
+                        {r.card.bank} {r.card.name}
+                      </p>
+                      <span className="tnum shrink-0 text-sm font-semibold text-primary">{r.fit}% fit</span>
+                    </div>
+                    <p className="mt-1 text-xs text-fg-muted">{r.reasons.join(" · ") || "Criteria match"} · Commission {formatINR(r.card.commission)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {blocked.length > 0 && (
+              <details className="rounded-xl border border-border px-4 py-2.5 text-sm">
+                <summary className="cursor-pointer text-fg-muted">Ye cards kyun nahi ({blocked.length})</summary>
+                <ul className="mt-2 space-y-1.5">
+                  {blocked.map((r) => (
+                    <li key={r.card.id} className="flex items-start gap-2">
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-danger" aria-hidden />
+                      <span><span className="font-medium">{r.card.bank} {r.card.name}:</span> <span className="text-fg-muted">{r.blockers.join(", ")}</span></span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
+      </CardBody>
+    </Card>
+  );
+}
+
+function ProductCard({ card: c, link, isAdmin, onEdit }: { card: CardItem; link?: string; isAdmin: boolean; onEdit: () => void }) {
+  const [editingLink, setEditingLink] = useState(false);
+  const [url, setUrl] = useState(link ?? "");
+  const [pending, start] = useTransition();
+  const effective = link || c.defaultLink;
+  useEffect(() => setUrl(link ?? ""), [link]);
+
+  const save = () =>
+    start(async () => {
+      const r = await saveMyLinkAction({ productId: c.id, url: url.trim() });
+      if (!r.ok) return void toast.error(r.error);
+      toast.success(r.message);
+      setEditingLink(false);
+    });
+  const toggle = () =>
+    start(async () => {
+      const r = await toggleProductAction({ id: c.id, active: !c.active });
+      if (!r.ok) return void toast.error(r.error);
+      toast.success(r.message);
+    });
+  const copy = () => effective && navigator.clipboard.writeText(effective).then(() => toast.success("Link copy ho gaya"), () => toast.error("Copy nahi hua"));
+
+  return (
+    <Card className={cn("flex flex-col", !c.active && "opacity-60")}>
+      <div className="flex items-start justify-between gap-3 px-5 pt-5">
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-fg-muted">{c.bank}</p>
+          <h3 className="truncate text-base font-semibold tracking-tight">{c.name}</h3>
+        </div>
+        <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+          {c.ltf && <Badge tone="success">Lifetime free</Badge>}
+          {!c.active && <Badge tone="muted">Inactive</Badge>}
+        </div>
+      </div>
+      <dl className="mt-4 grid grid-cols-3 gap-px overflow-hidden border-y border-border bg-border text-center">
+        <div className="bg-surface px-2 py-2.5"><dt className="text-[11px] text-fg-subtle">Joining / Annual</dt><dd className="tnum mt-0.5 text-[13px] font-medium">{fee(c.joiningFee)} / {fee(c.annualFee)}</dd></div>
+        <div className="bg-surface px-2 py-2.5"><dt className="text-[11px] text-fg-subtle">Min income</dt><dd className="tnum mt-0.5 text-[13px] font-medium">{c.minIncome ? `${formatINR(c.minIncome)}/m` : "Koi nahi"}</dd></div>
+        <div className="bg-surface px-2 py-2.5"><dt className="text-[11px] text-fg-subtle">Min CIBIL</dt><dd className="tnum mt-0.5 text-[13px] font-medium">{c.minCibil || "—"}</dd></div>
+      </dl>
+      <div className="flex-1 px-5 py-4">
+        {c.highlights && (
+          <ul className="space-y-1.5 text-[13px] text-fg-muted">
+            {c.highlights.split("\n").filter(Boolean).slice(0, 4).map((h) => (
+              <li key={h} className="flex gap-2"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden />{h}</li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-3 flex items-center justify-between rounded-xl bg-accent-soft px-3 py-2 text-[13px]">
+          <span className="text-accent">GroMo commission</span>
+          <span className="tnum font-semibold text-accent">{formatINR(c.commission)}</span>
+        </p>
+      </div>
+      <div className="border-t border-border px-5 py-4">
+        <p className="mb-2 text-xs font-medium text-fg-muted">Mera GroMo link {!link && c.defaultLink && <span className="font-normal text-fg-subtle">(abhi agency ka default)</span>}</p>
+        {editingLink ? (
+          <form onSubmit={(e) => { e.preventDefault(); save(); }} className="space-y-2">
+            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" type="url" inputMode="url" aria-label={`${c.name} ka GroMo link`} autoFocus maxLength={500} />
+            <p className="text-[11px] text-fg-subtle">GroMo app se is card ka apna share link paste karein. Khaali chhodne par default link use hoga.</p>
+            <div className="flex gap-2">
+              <Button size="sm" type="submit" loading={pending}>Save</Button>
+              <Button size="sm" variant="ghost" type="button" onClick={() => { setEditingLink(false); setUrl(link ?? ""); }}>Cancel</Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex items-center gap-2">
+            <p className="min-w-0 flex-1 truncate rounded-lg bg-surface-2 px-2.5 py-1.5 font-mono text-xs text-fg-muted">{effective ?? "Link nahi hai"}</p>
+            {effective && (
+              <>
+                <Button size="icon" variant="ghost" className="h-8 w-8" onClick={copy} aria-label="Link copy karein"><Copy className="h-4 w-4" /></Button>
+                <a href={effective} target="_blank" rel="noopener noreferrer" className="grid h-8 w-8 place-items-center rounded-lg text-fg-muted hover:bg-surface-2" aria-label="Link kholein"><ExternalLink className="h-4 w-4" /></a>
+              </>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setEditingLink(true)}>{link ? "Badlo" : "Add"}</Button>
+          </div>
+        )}
+        {isAdmin && (
+          <div className="mt-3 flex gap-2 border-t border-dashed border-border pt-3">
+            <Button size="sm" variant="secondary" onClick={onEdit}><Pencil className="h-3.5 w-3.5" aria-hidden /> Edit</Button>
+            <Button size="sm" variant="ghost" onClick={toggle} loading={pending}>{c.active ? "Band karo" : "Active karo"}</Button>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function ProductDialog({ card, onClose }: { card: CardItem | null; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [pending, start] = useTransition();
+  const [emp, setEmp] = useState<Employment[]>(card ? (card.employment.split(",").filter(Boolean) as Employment[]) : ["SALARIED", "SELF_EMPLOYED", "BUSINESS"]);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  const submit = (fd: FormData) => {
+    const g = (k: string) => String(fd.get(k) ?? "");
+    const input: ProductInput = {
+      id: card?.id,
+      name: g("name"), bank: g("bank"),
+      joiningFee: g("joiningFee") || 0, annualFee: g("annualFee") || 0,
+      minIncome: g("minIncome") || 0, minCibil: g("minCibil") || 0,
+      minAge: g("minAge") || 18, maxAge: g("maxAge") || 65,
+      employment: emp, cities: g("cities"), ltf: fd.get("ltf") === "on",
+      highlights: g("highlights"), commission: g("commission") || 0,
+      defaultLink: g("defaultLink"), active: fd.get("active") === "on",
+    };
+    start(async () => {
+      const r = await upsertProductAction(input);
+      if (!r.ok) return void toast.error(r.error);
+      toast.success(r.message);
+      onClose();
+    });
+  };
+  return (
+    <dialog ref={ref} onClose={onClose} className="m-auto w-[min(640px,calc(100vw-24px))] rounded-2xl border border-border bg-surface p-0 text-fg shadow-pop">
+      <form action={submit}>
+        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+          <h2 className="font-semibold">{card ? "Card edit karein" : "Naya card"}</h2>
+          <button type="button" onClick={() => ref.current?.close()} className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Band karein"><X className="h-4 w-4" /></button>
+        </div>
+        <div className="grid max-h-[70dvh] grid-cols-2 gap-3 overflow-y-auto px-5 py-4">
+          <Field label="Bank" htmlFor="p-bank"><Input id="p-bank" name="bank" defaultValue={card?.bank} required maxLength={80} /></Field>
+          <Field label="Card ka naam" htmlFor="p-name"><Input id="p-name" name="name" defaultValue={card?.name} required maxLength={80} /></Field>
+          <Field label="Joining fee (₹)" htmlFor="p-jf"><Input id="p-jf" name="joiningFee" type="number" min={0} defaultValue={card?.joiningFee ?? 0} /></Field>
+          <Field label="Annual fee (₹)" htmlFor="p-af"><Input id="p-af" name="annualFee" type="number" min={0} defaultValue={card?.annualFee ?? 0} /></Field>
+          <Field label="Min income / month (₹)" htmlFor="p-mi"><Input id="p-mi" name="minIncome" type="number" min={0} defaultValue={card?.minIncome ?? 0} /></Field>
+          <Field label="Min CIBIL" htmlFor="p-mc" hint="0 = koi requirement nahi"><Input id="p-mc" name="minCibil" type="number" min={0} max={900} defaultValue={card?.minCibil ?? 0} /></Field>
+          <Field label="Min age" htmlFor="p-mina"><Input id="p-mina" name="minAge" type="number" min={18} max={100} defaultValue={card?.minAge ?? 18} /></Field>
+          <Field label="Max age" htmlFor="p-maxa"><Input id="p-maxa" name="maxAge" type="number" min={18} max={100} defaultValue={card?.maxAge ?? 65} /></Field>
+          <Field label="GroMo commission (₹ per approval)" htmlFor="p-com"><Input id="p-com" name="commission" type="number" min={0} defaultValue={card?.commission ?? 0} /></Field>
+          <Field label="Default GroMo link" htmlFor="p-link"><Input id="p-link" name="defaultLink" type="url" placeholder="https://" defaultValue={card?.defaultLink ?? ""} maxLength={500} /></Field>
+          <fieldset className="col-span-2">
+            <legend className="mb-1.5 text-[13px] font-medium">Employment allowed</legend>
+            <div className="flex flex-wrap gap-2">
+              {EMPLOYMENT.map((e) => {
+                const on = emp.includes(e);
+                return (
+                  <button key={e} type="button" aria-pressed={on} onClick={() => setEmp((s) => (on ? s.filter((x) => x !== e) : [...s, e]))}
+                    className={cn("cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium ring-1", on ? "bg-primary-soft text-primary ring-primary/30" : "bg-surface text-fg-muted ring-border")}>
+                    {EMPLOYMENT_LABEL[e]}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+          <Field label="Cities" htmlFor="p-cities" hint='Comma se alag, ya "ALL"' className="col-span-2"><Input id="p-cities" name="cities" defaultValue={card?.cities ?? "ALL"} maxLength={1000} /></Field>
+          <Field label="Highlights (har line ek benefit)" htmlFor="p-hl" className="col-span-2"><Textarea id="p-hl" name="highlights" defaultValue={card?.highlights} maxLength={2000} /></Field>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="ltf" defaultChecked={card?.ltf} className="h-4 w-4 accent-[var(--primary)]" /> Lifetime free</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="active" defaultChecked={card?.active ?? true} className="h-4 w-4 accent-[var(--primary)]" /> Active</label>
+        </div>
+        <div className="flex justify-end gap-2 border-t border-border px-5 py-4">
+          <Button type="button" variant="ghost" onClick={() => ref.current?.close()}>Cancel</Button>
+          <Button type="submit" loading={pending}>{card ? "Save karein" : "Add karein"}</Button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

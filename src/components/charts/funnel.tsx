@@ -1,0 +1,30 @@
+import { VizStyle } from "./viz-style";
+
+export function Funnel({ stages }: { stages: { stage: string; value: number }[] }) {
+  const top = Math.max(1, stages[0]?.value ?? 1);
+  return (
+    <div className="viz-root">
+      <VizStyle />
+      <ol className="space-y-2">
+        {stages.map((s, i) => {
+          const pct = Math.round((s.value / top) * 100);
+          const prev = i > 0 ? stages[i - 1].value : null;
+          const step = prev ? Math.round((s.value / prev) * 100) : null;
+          return (
+            <li key={s.stage} className="grid grid-cols-[88px_1fr_auto] items-center gap-3 text-[13px]">
+              <span className="text-fg-muted">{s.stage}</span>
+              <div className="h-7 rounded-lg bg-surface-2">
+                <div className="flex h-full items-center rounded-lg px-2" style={{ width: `${Math.max(3, pct)}%`, background: "color-mix(in oklab, var(--series-1) 85%, transparent)" }} />
+              </div>
+              <span className="tnum w-20 text-right">
+                <span className="font-medium text-fg">{s.value}</span>
+                {step != null && <span className="ml-1 text-xs text-fg-subtle">{step}%</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-3 text-xs text-fg-subtle">% = pichhle stage se aage badhne wale leads</p>
+    </div>
+  );
+}

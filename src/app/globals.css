@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-2: #f1f3f9;
+  --fg: #0e1324;
+  --fg-muted: #5a6275;
+  --fg-subtle: #8a91a3;
+  --border: #e3e6ef;
+  --border-strong: #cfd4e2;
+  --primary: #2f4bea;
+  --primary-hover: #2440d6;
+  --primary-soft: #eceffe;
+  --on-primary: #ffffff;
+  --success: #0f8a5f;
+  --success-soft: #e3f5ec;
+  --warning: #b45d06;
+  --warning-soft: #fdf1e1;
+  --danger: #d12c2c;
+  --danger-soft: #fdeaea;
+  --info: #0b6fb8;
+  --info-soft: #e5f1fb;
+  --accent: #7a3ff0;
+  --accent-soft: #f1eafe;
+  --ring: #2f4bea;
+  --shadow: 0 1px 2px rgb(14 19 36 / 0.05), 0 1px 1px rgb(14 19 36 / 0.03);
+  --shadow-lg: 0 12px 32px -8px rgb(14 19 36 / 0.18), 0 2px 6px rgb(14 19 36 / 0.06);
+}
+
+.dark {
+  --bg: #0b0e17;
+  --surface: #121624;
+  --surface-2: #1a1f30;
+  --fg: #eef0f7;
+  --fg-muted: #a3aabd;
+  --fg-subtle: #737b90;
+  --border: #242a3d;
+  --border-strong: #323a52;
+  --primary: #6b82ff;
+  --primary-hover: #8496ff;
+  --primary-soft: #1d2447;
+  --on-primary: #0b0e17;
+  --success: #3ccf91;
+  --success-soft: #0f2a20;
+  --warning: #f2a541;
+  --warning-soft: #2e2110;
+  --danger: #ff6b6b;
+  --danger-soft: #331717;
+  --info: #5bb4f5;
+  --info-soft: #0f2233;
+  --accent: #a98bff;
+  --accent-soft: #231a3d;
+  --ring: #6b82ff;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 16px 40px -8px rgb(0 0 0 / 0.6);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-on-primary: var(--on-primary);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --shadow-card: var(--shadow);
+  --shadow-pop: var(--shadow-lg);
+}
+
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+* { border-color: var(--border); }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+.tnum { font-variant-numeric: tabular-nums; }
+button, a, [role="button"] { touch-action: manipulation; }
+@media (hover: hover) { .hover-lift:hover { transform: translateY(-1px); } }
+input, select, textarea { font-size: 16px; }
+@media (min-width: 768px) { input, select, textarea { font-size: 14px; } }
+
+@keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.animate-in { animation: fade-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes shimmer { 100% { transform: translateX(100%); } }
+.skeleton { position: relative; overflow: hidden; background: var(--surface-2); border-radius: 8px; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.25), transparent); animation: shimmer 1.4s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+dialog::backdrop { background: rgb(8 10 20 / 0.5); backdrop-filter: blur(2px); }

@@ -1,0 +1,1 @@
+{ "name": "GroMo Sales CRM", "short_name": "Sales CRM", "start_url": "/dashboard", "display": "standalone", "background_color": "#f6f7fb", "theme_color": "#2f4bea", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }
