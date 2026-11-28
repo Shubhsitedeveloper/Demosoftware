@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Menu, X, LogOut, Search, Moon, Sun, CreditCard, LayoutGrid, Circle, LayoutDashboard, PhoneCall, Users, AlarmClock,
   BadgeIndianRupee, Wallet, Trophy, Sparkles, UserCog, ShieldCheck, Settings, type LucideIcon,
@@ -27,15 +27,20 @@ function Icon({ name, className }: { name: string; className?: string }) {
   return <C className={className} aria-hidden />;
 }
 
+function subscribeTheme(onChange: () => void) {
+  const mo = new MutationObserver(onChange);
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => mo.disconnect();
+}
+
 function ThemeToggle() {
-  const [dark, setDark] = useState(false);
-  useEffect(() => setDark(document.documentElement.classList.contains("dark")), []);
+  // The theme lives on <html class="dark"> (set before paint by the layout script); read it as an external store.
+  const dark = useSyncExternalStore(subscribeTheme, () => document.documentElement.classList.contains("dark"), () => false);
   return (
     <button
       type="button"
       onClick={() => {
         const next = !dark;
-        setDark(next);
         document.documentElement.classList.toggle("dark", next);
         try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
       }}
@@ -61,7 +66,9 @@ export function AppShell({ user, agency, children, followupsDue: initialDue }: P
   // Kept live by the reminder, so the menu badge is right without a page reload.
   const [followupsDue, setFollowupsDue] = useState(initialDue);
   const onCount = useCallback((n: number) => setFollowupsDue(n), []);
-  useEffect(() => { setOpen(false); setSearching(false); }, [pathname]);
+  // A new page closes the menu and the search (adjusted during render, not in an effect).
+  const [seenPath, setSeenPath] = useState(pathname);
+  if (pathname !== seenPath) { setSeenPath(pathname); setOpen(false); setSearching(false); }
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };

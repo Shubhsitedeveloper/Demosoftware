@@ -63,6 +63,8 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [contenteditable]")) return;
       if (e.key.toLowerCase() === "n" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); skip(); }
+      // The dial route answers with a tel: redirect, so this must be a real navigation, not a client route change.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       if (e.key.toLowerCase() === "c" && lead && lead.consent && !e.metaKey && !e.ctrlKey) { e.preventDefault(); window.location.href = `/api/leads/${lead.id}/dial?via=tel`; }
     };
     window.addEventListener("keydown", onKey);

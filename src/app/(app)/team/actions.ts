@@ -4,10 +4,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { moveOpenSales } from "@/lib/sales";
-import { actionUser, hashPassword, passwordProblem } from "@/lib/auth";
+import { actionUser, currentSessionHash, hashPassword, passwordProblem } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
-import { clearTwoStep } from "@/lib/two-step";
+import { clearTwoStep, confirmIdentity } from "@/lib/two-step";
 import { ROLES } from "@/lib/constants";
 import { monthKey } from "@/lib/format";
 
@@ -20,6 +20,15 @@ const userSchema = z.object({
   gromoId: z.string().trim().max(40).optional().nullable(),
   phone: z.string().trim().max(20).optional().nullable(),
 });
+
+/** The signed-in admin's own password (and code, with two-step) for "Confirm it's you". */
+export type Reauth = { password: string; code?: string };
+
+const reauthSchema = z.object({ password: z.string().max(200), code: z.string().trim().max(20).optional() });
+
+function readReauth(form: FormData): Reauth {
+  return reauthSchema.parse({ password: String(form.get("authPassword") ?? ""), code: String(form.get("authCode") ?? "") || undefined });
+}
 
 function clean(v: FormDataEntryValue | null) {
   const s = typeof v === "string" ? v.trim() : "";
@@ -77,6 +86,9 @@ export async function updateUserAction(id: string, form: FormData) {
       if (admins <= 1) throw new Error("You can't change the role of the last admin");
     }
     if (id === me.id && data.role !== "ADMIN") throw new Error("You can't remove your own admin role");
+    // The email is what they sign in with: changing it needs the admin to confirm it's them.
+    const emailChanged = existing.email !== data.email;
+    if (emailChanged) await confirmIdentity(me.id, readReauth(form));
     const leaderId = await validLeader(data.leaderId, data.role);
     await db.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { ...data, leaderId } });
@@ -91,8 +103,13 @@ export async function updateUserAction(id: string, form: FormData) {
     await audit(me.id, "user.update", "user", id, { name: existing.name, ...changed });
     if (existing.role !== data.role) await audit(me.id, "user.role_change", "user", id, { name: existing.name, from: existing.role, to: data.role });
     if (existing.payoutShare !== data.payoutShare) await audit(me.id, "user.share_change", "user", id, { name: existing.name, from: existing.payoutShare, to: data.payoutShare });
-    // A role change must take effect at once: sign the user out everywhere.
-    if (existing.role !== data.role) await db.session.deleteMany({ where: { userId: id } });
+    if (emailChanged) await audit(me.id, "user.email_change", "user", id, { name: existing.name, from: existing.email, to: data.email });
+    // A role or sign-in email change must take effect at once: sign the user out everywhere
+    // (except this browser when admins change their own email).
+    if (existing.role !== data.role || emailChanged) {
+      await db.session.deleteMany({ where: { userId: id, ...(id === me.id ? { NOT: { tokenHash: await currentSessionHash() } } : {}) } });
+      await db.loginChallenge.deleteMany({ where: { userId: id } });
+    }
     revalidatePath("/team");
   }, "User updated");
 }
@@ -149,16 +166,22 @@ export async function setActiveAction(id: string, active: boolean, reassignTo?: 
   }, active ? "User reactivated" : "User deactivated");
 }
 
-export async function resetPasswordAction(id: string, password: string) {
+/**
+ * A temporary password for a colleague. Not for your own account (that needs your current
+ * password, on /change-password), and only after you confirm it's you.
+ */
+export async function resetPasswordAction(id: string, password: string, auth: Reauth) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
+    if (id === me.id) throw new Error("To change your own password, use Change password in Settings. It asks for your current password.");
     const problem = passwordProblem(password);
     if (problem) throw new Error(problem);
     const u = await db.user.findUnique({ where: { id } });
     if (!u) throw new Error("User not found");
+    await confirmIdentity(me.id, reauthSchema.parse(auth));
     await db.$transaction([
-      // A temporary password: the user must replace it when they next sign in (not for your own account).
-      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password), mustChangePassword: id !== me.id } }),
+      // A temporary password: the user must replace it when they next sign in.
+      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password), mustChangePassword: true } }),
       db.session.deleteMany({ where: { userId: id } }),
       db.loginChallenge.deleteMany({ where: { userId: id } }),
     ]);
@@ -167,15 +190,15 @@ export async function resetPasswordAction(id: string, password: string) {
   }, "Password reset. The user is signed out on all devices.");
 }
 
-export async function resetTwoStepAction(id: string) {
+export async function resetTwoStepAction(id: string, auth: Reauth) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     if (id === me.id) throw new Error("Turn off your own two-step sign-in from Settings");
     const u = await db.user.findUnique({ where: { id }, select: { name: true, email: true, totpEnabledAt: true } });
     if (!u) throw new Error("User not found");
     if (!u.totpEnabledAt) throw new Error("Two-step sign-in is already off for this user");
-    await clearTwoStep(id);
-    await db.session.deleteMany({ where: { userId: id } });
+    await confirmIdentity(me.id, reauthSchema.parse(auth));
+    await clearTwoStep(id, { signOut: true });
     await audit(me.id, "user.two_step_off", "user", id, { name: u.name, email: u.email });
     revalidatePath("/team");
   }, "Two-step sign-in turned off. The user is signed out on all devices.");

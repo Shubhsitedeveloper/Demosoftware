@@ -1,9 +1,9 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { deriveLeadStatus, istMonthKey, lastApprovalFromMeta } from "./sales-core";
 import { CLOSED_LEAD_STATUSES } from "./constants";
-import { monthRange } from "./format";
+import { normRef } from "./gromo-report";
 
 type Tx = Prisma.TransactionClient | typeof db;
 
@@ -22,21 +22,8 @@ export async function syncLeadStatus(leadId: string, tx: Tx = db): Promise<void>
   });
 }
 
-/** Sum of non-voided payouts already made to a user for a month. */
-export async function paidInMonth(userId: string, month: string, tx: Tx = db): Promise<number> {
-  const r = await tx.payout.aggregate({ where: { userId, month, voidedAt: null }, _sum: { amount: true } });
-  return r._sum.amount ?? 0;
-}
-
 /** IST month key (YYYY-MM) of a date. */
 export const monthKeyOf = istMonthKey;
-
-/** Agent share earned (approved sales by decision date) in a month. */
-export async function shareInMonth(userId: string, month: string, tx: Tx = db): Promise<number> {
-  const { start, end } = monthRange(month);
-  const r = await tx.sale.aggregate({ where: { userId, status: "APPROVED", decidedAt: { gte: start, lt: end } }, _sum: { agentPayout: true } });
-  return r._sum.agentPayout ?? 0;
-}
 
 export type LastApproval = { earning: number | null; decidedAt: Date | null };
 
@@ -81,4 +68,18 @@ export async function moveOpenSales(leadIds: string[], toUserId: string | null, 
   const applied = await tx.sale.updateMany({ where: { ...where, status: "APPLIED" }, data: { userId: toUserId, sentAt: now, appliedAt: now } });
   const sent = await tx.sale.updateMany({ where: { ...where, status: "LINK_SENT" }, data: { userId: toUserId, sentAt: now, appliedAt: null } });
   return applied.count + sent.count;
+}
+
+/**
+ * Sales holding any of these GroMo references, compared in one spelling (upper
+ * case, no spaces) on both sides, so a reference typed "grm 123" years ago still
+ * clashes with "GRM123". New references are always written in that spelling.
+ */
+export async function salesByReference(refs: string[], tx: Tx = db): Promise<{ id: string; ref: string }[]> {
+  const want = [...new Set(refs.map(normRef).filter(Boolean))];
+  if (!want.length) return [];
+  return tx.$queryRaw<{ id: string; ref: string }[]>(
+    Prisma.sql`SELECT "id", upper(regexp_replace("reference", '\\s+', '', 'g')) AS "ref" FROM "Sale"
+      WHERE "reference" IS NOT NULL AND upper(regexp_replace("reference", '\\s+', '', 'g')) = ANY(${want}::text[])`,
+  );
 }

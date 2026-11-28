@@ -5,6 +5,7 @@ import { CALL_OUTCOME_LABEL, LEAD_STATUS_LABEL, SALE_STATUS_LABEL, SALE_STATUS_T
 import { formatDate, formatINR, relativeTime } from "@/lib/format";
 import { cn } from "@/components/ui/cn";
 import { MarkAppliedButton } from "./sale-applied";
+import { TimelineShell } from "./timeline-shell";
 
 export type TimelineItem =
   | { kind: "activity"; id: string; type: string; outcome: string | null; note: string | null; at: Date; by: string }
@@ -23,16 +24,19 @@ function statusText(note: string | null) {
   return b ? `${l(a)} → ${l(b)}` : note;
 }
 
-/** Newest first. `olderHref` loads the next page of older entries; `capped` says the rest is not shown at all. */
-export function Timeline({ items, olderHref, capped }: { items: TimelineItem[]; olderHref?: string; capped?: boolean }) {
+/**
+ * Newest first. `olderHref` loads the next page of older entries; `capped` says the rest is not shown at all.
+ * `phoneCollapsed` starts phones on the latest few entries with a "Show older" button for the rest of the page.
+ */
+export function Timeline({ items, olderHref, capped, phoneCollapsed = false }: { items: TimelineItem[]; olderHref?: string; capped?: boolean; phoneCollapsed?: boolean }) {
   if (!items.length) return <p className="py-8 text-center text-sm text-fg-muted">No activity yet. Make the first call.</p>;
   return (
-    <>
+    <TimelineShell collapsible={phoneCollapsed}>
     <ol className="relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-border">
       {items.map((it) => {
         if (it.kind === "sale") {
           return (
-            <li key={`s-${it.id}`} className="relative flex gap-3">
+            <li key={`s-${it.id}`} tabIndex={-1} className="relative flex gap-3 focus-visible:outline-offset-4">
               <span className="relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-success-soft text-success ring-4 ring-surface"><BadgeIndianRupee className="h-4 w-4" /></span>
               <div className="min-w-0 flex-1 pt-1">
                 <p className="flex flex-wrap items-center gap-2 text-sm font-medium break-words">
@@ -58,7 +62,7 @@ export function Timeline({ items, olderHref, capped }: { items: TimelineItem[]; 
         }
         const showNote = it.note && ["CALL", "NOTE"].includes(it.type);
         return (
-          <li key={it.id} className="relative flex gap-3">
+          <li key={it.id} tabIndex={-1} className="relative flex gap-3 focus-visible:outline-offset-4">
             <span className={cn("relative z-10 grid h-8 w-8 shrink-0 place-items-center rounded-full ring-4 ring-surface", COLOR[it.type] ?? COLOR.NOTE)}><Icon className="h-4 w-4" /></span>
             <div className="min-w-0 flex-1 pt-1">
               <p className="text-sm font-medium break-words">{title}</p>
@@ -70,13 +74,13 @@ export function Timeline({ items, olderHref, capped }: { items: TimelineItem[]; 
       })}
     </ol>
     {olderHref && (
-      <div id="timeline-more" className="mt-4 scroll-mt-24 border-t border-border pt-3 text-center">
+      <div id="timeline-more" className="timeline-more mt-4 scroll-mt-24 border-t border-border pt-3 text-center">
         <Link href={olderHref} scroll={false} prefetch={false} className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-primary hover:bg-primary-soft md:min-h-9">
           <ChevronDown className="h-4 w-4" aria-hidden /> Show older
         </Link>
       </div>
     )}
-    {capped && <p className="mt-4 border-t border-border pt-3 text-center text-xs text-fg-muted">Showing the latest {items.length} entries.</p>}
-    </>
+    {capped && <p className="timeline-more mt-4 border-t border-border pt-3 text-center text-xs text-fg-muted">Showing the latest {items.length} entries.</p>}
+    </TimelineShell>
   );
 }

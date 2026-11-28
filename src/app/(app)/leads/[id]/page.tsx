@@ -15,7 +15,7 @@ import { DetailLogCall } from "@/components/lead/detail-log-call";
 import { CardSuggest, ScoreCard, type MatchView } from "@/components/lead/ai-panels";
 import { SendLinkButton } from "@/components/lead/send-link-dialog";
 import { Timeline, type TimelineItem } from "@/components/lead/timeline";
-import { timelineLimit, timelineWindow } from "@/components/lead/timeline-window";
+import { phoneStartsCollapsed, timelineLimit, timelineWindow } from "@/components/lead/timeline-window";
 
 export const metadata = { title: "Lead" };
 
@@ -135,6 +135,7 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
                 items={timeline.shown}
                 olderHref={timeline.nextLimit ? `/leads/${lead.id}?history=${timeline.nextLimit}` : undefined}
                 capped={timeline.hasOlder && !timeline.nextLimit}
+                phoneCollapsed={phoneStartsCollapsed(timeline.shown.length, limit)}
               />
             </CardBody>
           </Card>

@@ -33,10 +33,15 @@ export function FollowupReminder({ initialDue, onCount }: { initialDue: number; 
   const lastId = useRef<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => { setDue(initialDue); known.current = initialDue; }, [initialDue]);
+  // A fresh server count (navigation) replaces the polled one.
+  const [seenInitial, setSeenInitial] = useState(initialDue);
+  if (initialDue !== seenInitial) { setSeenInitial(initialDue); setDue(initialDue); }
+  useEffect(() => { known.current = initialDue; }, [initialDue]);
   useEffect(() => { onCount(due); }, [due, onCount]);
 
   useEffect(() => {
+    // Browser-only state, read after hydration so the server and first client render match.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPerm(canNotify() ? Notification.permission : "unsupported");
     try {
       const v = sessionStorage.getItem(DISMISS_KEY);

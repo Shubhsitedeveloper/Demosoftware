@@ -3,7 +3,7 @@
  * the server code and src/proxy.ts, and unit tested.
  */
 
-/** Plain-http name, and the name sessions created before the __Host- prefix still use. */
+/** Plain-http name (also the name used before the __Host- prefix; only cleared, never read, when Secure). */
 export const LEGACY_SESSION_COOKIE = "gcrm_session";
 /** __Host- makes the browser refuse the cookie unless it is Secure, Path=/ and has no Domain. */
 export const HOST_SESSION_COOKIE = "__Host-gcrm_session";
@@ -25,13 +25,18 @@ export function challengeCookieName(secure: boolean): string {
 }
 
 /**
- * The session token from a cookie jar. With Secure cookies the __Host- cookie wins,
- * and the old unprefixed one is still read so existing sign-ins keep working until
- * they expire. On plain http only the unprefixed name is used (browsers drop
- * __Host- cookies there anyway).
+ * The session token from a cookie jar. With Secure cookies only the __Host- cookie is
+ * read: an unprefixed cookie can be planted from a sibling subdomain, so accepting it
+ * would undo the prefix's protection. On plain http only the unprefixed name is used
+ * (browsers drop __Host- cookies there anyway).
  */
 export function readSessionToken(get: (name: string) => string | undefined, secure: boolean): string | undefined {
-  return (secure ? get(HOST_SESSION_COOKIE) : undefined) ?? get(LEGACY_SESSION_COOKIE) ?? undefined;
+  return get(sessionCookieName(secure)) || undefined;
+}
+
+/** The two-step challenge token, read the same way as the session token. */
+export function readChallengeToken(get: (name: string) => string | undefined, secure: boolean): string | undefined {
+  return get(challengeCookieName(secure)) || undefined;
 }
 
 /** Only same-origin relative paths: blocks "//host", "/\\host" and control characters (browsers treat "\\" as "/"). */

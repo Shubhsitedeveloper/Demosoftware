@@ -1,5 +1,5 @@
 import "server-only";
-import { targetFor, targetsFor } from "@/lib/earnings";
+import { targetFor } from "@/lib/earnings";
 import { db } from "@/lib/db";
 import { matchCards, type CardMatch } from "@/lib/eligibility";
 import type { CurrentUser } from "@/lib/auth";

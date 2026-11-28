@@ -251,6 +251,7 @@ model AuditLog {
   @@index([createdAt])
   @@index([userId])
   @@index([action])
+  @@index([entity, entityId]) // a sale's money history (lastApprovals)
 }
 
 model Setting {

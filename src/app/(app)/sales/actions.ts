@@ -13,8 +13,9 @@ import { SALE_STATUSES, SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constan
 import { rescoreLead } from "@/lib/leads";
 import { formatINR, monthLabel } from "@/lib/format";
 import { isDecided, normRef } from "@/lib/gromo-report";
-import { capEarning, planSaleChange, recoveryAfter, shareFor } from "@/lib/sales-core";
-import { lastApproval, monthKeyOf, paidInMonth, shareInMonth, syncLeadStatus } from "@/lib/sales";
+import { addedOverpayment, capEarning, planSaleChange, shareFor } from "@/lib/sales-core";
+import { lastApproval, monthKeyOf, syncLeadStatus } from "@/lib/sales";
+import { ledgerBalanceOf } from "@/lib/earnings";
 
 const schema = z.object({
   saleId: z.string().min(1).max(64),
@@ -90,20 +91,16 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     });
     const next = change.next;
 
-    // --- money taken back from a month the agent may already be paid for ----
+    // --- money taken back that the agent may already have been paid -------
+    // The same net ledger (every month, carry included) as the payout sheet: only the
+    // overpayment THIS change adds is to be recovered, not an older one.
     let clawback = 0;
-    const losses = change.moves.filter((m) => m.delta < 0);
-    if (losses.length) {
-      const owed = await Promise.all(
-        losses.map(async (m) => {
-          const [share, paid] = await Promise.all([shareInMonth(sale.userId, m.month), paidInMonth(sale.userId, m.month)]);
-          return { month: m.month, recover: recoveryAfter(share, paid, m.delta) };
-        }),
-      );
-      clawback = owed.reduce((n, o) => n + o.recover, 0);
+    const delta = change.moves.reduce((n, m) => n + m.delta, 0);
+    if (delta < 0) {
+      const ledger = await ledgerBalanceOf(sale.userId, null);
+      clawback = addedOverpayment(ledger.balance, delta);
       if (clawback > 0) {
-        const months = owed.filter((o) => o.recover > 0).map((o) => monthLabel(o.month)).join(", ");
-        const msg = `${sale.user.name} has already been paid for ${months}. Changing this sale leaves ${formatINR(clawback)} overpaid, to be recovered from the agent.`;
+        const msg = `${sale.user.name} has already been paid for this sale. Changing it leaves ${formatINR(clawback)} overpaid, to be recovered from the agent.`;
         if (!isAdmin) throw new Error(`${msg} Only the admin can make this change.`);
         if (!data.confirmClawback) return { done: false, needsConfirm: msg };
       }

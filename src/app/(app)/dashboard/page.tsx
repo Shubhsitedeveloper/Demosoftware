@@ -147,12 +147,14 @@ async function AgentView({ user }: { user: CurrentUser }) {
 }
 
 async function TeamView({ user }: { user: CurrentUser }) {
-  const [d, setup, todayRows] = await Promise.all([teamDashboard(user), user.role === "ADMIN" ? adminSetup() : Promise.resolve(null), teamToday(user)]);
+  const [d, setup, todayRows] = await Promise.all([teamDashboard(user), user.role === "ADMIN" ? adminSetup(user.id) : Promise.resolve(null), teamToday(user)]);
   const isAdmin = user.role === "ADMIN";
+  // Phones: Team today right after the setup card, so a TL sees who is calling without scrolling past five stats.
+  // From sm up the stats row comes first again (it fits on one screen there).
   return (
-    <div className="space-y-5">
+    <div className="flex flex-col gap-5">
       {setup && (
-        <Card>
+        <Card className="sm:-order-2">
           <CardHeader title="Finish setting up" description={`${setup.filter((s) => s.done).length} of ${setup.length} steps done. This card disappears when everything is ready.`} />
           <ol className="divide-y divide-border">
             {setup.map((s, i) => (
@@ -168,22 +170,6 @@ async function TeamView({ user }: { user: CurrentUser }) {
           </ol>
         </Card>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat
-          label="Calls today"
-          value={formatNum(d.callsToday)}
-          icon={PhoneCall}
-          tone="primary"
-          sub={d.callTarget ? `Target ${formatNum(d.callTarget)} · ${d.connectedToday} connected` : `${d.connectedToday} connected`}
-        />
-        <Stat label="Links sent today" value={formatNum(d.linksToday)} icon={Link2} tone="warning" sub={`${formatNum(d.linksMonth)} this month`} />
-        <Stat label="Approvals this month" value={formatNum(d.approvalsMonth)} icon={CheckCircle2} tone="success" sub="by approval date" />
-        <Stat label="GroMo earnings" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="primary" sub={isAdmin ? `Agents ${formatINR(d.payoutMonth)} · agency ${formatINR(d.marginMonth)}` : `Agent share ${formatINR(d.payoutMonth)}`} />
-        <div className="col-span-2 lg:col-span-1">
-          <Stat label="Conversion" value={`${d.conversion}%`} icon={Percent} tone="info" sub={`${formatNum(d.approvalsMonth)} approved of ${plural(d.linksMonth, "link")} this month`} />
-        </div>
-      </div>
-
       <Card>
         <CardHeader title="Team today" description="Calls, connected calls and links since midnight, and follow-ups that are overdue right now. Tap an agent to open their leads." />
         <CardBody className="px-0">
@@ -244,6 +230,22 @@ async function TeamView({ user }: { user: CurrentUser }) {
           )}
         </CardBody>
       </Card>
+
+      <div className="grid grid-cols-2 gap-3 sm:-order-1 lg:grid-cols-5">
+        <Stat
+          label="Calls today"
+          value={formatNum(d.callsToday)}
+          icon={PhoneCall}
+          tone="primary"
+          sub={d.callTarget ? `Target ${formatNum(d.callTarget)} · ${d.connectedToday} connected` : `${d.connectedToday} connected`}
+        />
+        <Stat label="Links sent today" value={formatNum(d.linksToday)} icon={Link2} tone="warning" sub={`${formatNum(d.linksMonth)} this month`} />
+        <Stat label="Approvals this month" value={formatNum(d.approvalsMonth)} icon={CheckCircle2} tone="success" sub="by approval date" />
+        <Stat label="GroMo earnings" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="primary" sub={isAdmin ? `Agents ${formatINR(d.payoutMonth)} · agency ${formatINR(d.marginMonth)}` : `Agent share ${formatINR(d.payoutMonth)}`} />
+        <div className="col-span-2 lg:col-span-1">
+          <Stat label="Conversion" value={`${d.conversion}%`} icon={Percent} tone="info" sub={`${formatNum(d.approvalsMonth)} approved of ${plural(d.linksMonth, "link")} this month`} />
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>

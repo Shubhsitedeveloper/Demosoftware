@@ -1,7 +1,5 @@
 "use server";
 
-import { carriedBalances } from "@/lib/earnings";
-
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -10,7 +8,7 @@ import { run } from "@/lib/action";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { formatINR } from "@/lib/format";
-import { paidInMonth, shareInMonth } from "@/lib/sales";
+import { ledgerBalanceOf } from "@/lib/earnings";
 
 const schema = z.object({
   userId: z.string().min(1).max(64),
@@ -38,9 +36,13 @@ export async function markPaid(input: z.infer<typeof schema>) {
     try {
       const p = await db.$transaction(
         async (tx) => {
-          const [share, paid, carry] = await Promise.all([shareInMonth(agent.id, data.month, tx), paidInMonth(agent.id, data.month, tx), carriedBalances(data.month, [agent.id])]);
-          // Net of earlier months: unpaid amounts are added, earlier overpayments are deducted.
-          const due = share + (carry.get(agent.id) ?? 0) - paid;
+          // Checked again in here: a resend that waited for the first one to commit sees its payout and must not
+          // then be judged against the balance that payout already took ("Nothing is due").
+          const first = await tx.payout.findUnique({ where: { requestKey: data.requestKey }, select: { id: true } });
+          if (first) return { first };
+          // The same net ledger as the sheet and the dialog, read inside this serializable
+          // transaction: unpaid amounts from earlier months are added, earlier overpayments deducted.
+          const due = (await ledgerBalanceOf(agent.id, data.month, tx)).balance;
           if (data.amount > due && !data.allowOverpay) {
             throw new Error(
               due > 0
@@ -55,6 +57,7 @@ export async function markPaid(input: z.infer<typeof schema>) {
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
+      if (p.first) return { id: p.first.id, duplicate: true };
       await audit(user.id, "payout.create", "payout", p.created.id, {
         agent: agent.id,
         month: data.month,

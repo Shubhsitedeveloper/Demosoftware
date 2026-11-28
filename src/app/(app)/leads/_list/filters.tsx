@@ -25,7 +25,8 @@ export function LeadFilters({ agents, showAgent }: { agents: { id: string; name:
 
   // Keep the box in sync when the search comes from elsewhere (top-bar search, back button).
   const urlQ = sp.get("q") ?? "";
-  useEffect(() => { setQ(urlQ); }, [urlQ]);
+  const [seenQ, setSeenQ] = useState(urlQ);
+  if (urlQ !== seenQ) { setSeenQ(urlQ); setQ(urlQ); }
 
   useEffect(() => {
     const t = setTimeout(() => {

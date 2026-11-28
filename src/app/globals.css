@@ -127,3 +127,17 @@ input, select, textarea { font-size: 16px; }
 }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 dialog::backdrop { background: rgb(8 10 20 / 0.5); backdrop-filter: blur(2px); }
+/* Lead timeline on phones: the latest few entries first; "Show older" opens the rest of the page. */
+@media (max-width: 639.98px) {
+  .timeline-shell[data-collapsed] > ol > li:nth-child(n+6),
+  .timeline-shell[data-collapsed] > .timeline-more { display: none; }
+}
+/* Below lg the app has a sticky top bar (h-14) and a fixed bottom navigation (4.25rem); a log-call form adds a
+   sticky save bar whose height it publishes as --save-bar-h. Focus scrolling keeps the focused control clear of all
+   three (WCAG 2.4.11 Focus Not Obscured). */
+@media (max-width: 1023.98px) {
+  html {
+    scroll-padding-top: 4rem;
+    scroll-padding-bottom: calc(4.25rem + env(safe-area-inset-bottom) + var(--save-bar-h, 0px) + 0.75rem);
+  }
+}

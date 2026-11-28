@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  istMonthKey, lastApprovalFromMeta, nextSaleState, planSaleChange, recoveryAfter, reversedShareFromMeta, shareMoves,
+  istMonthKey, lastApprovalFromMeta, nextSaleState, planSaleChange, addedOverpayment, reversedShareFromMeta, shareMoves,
 } from "../sales-core";
 import {
   addToTotals, bestProduct, bucketOf, emptyTotals, maskedPhoneHint, productScore, resolveStatus, totalsGap,
@@ -62,7 +62,7 @@ describe("planSaleChange (shared by the Update dialog and the report import)", (
   });
 });
 
-describe("shareMoves / recoveryAfter", () => {
+describe("shareMoves / addedOverpayment", () => {
   it("IST month boundaries", () => {
     expect(istMonthKey(new Date("2026-10-31T18:29:00Z"))).toBe("2026-10");
     expect(istMonthKey(new Date("2026-10-31T18:31:00Z"))).toBe("2026-11");
@@ -76,11 +76,11 @@ describe("shareMoves / recoveryAfter", () => {
   it("nothing moves for open sales", () => {
     expect(shareMoves({ status: "APPLIED", agentPayout: 0, decidedAt: null }, { status: "REJECTED", agentPayout: 0, decidedAt: nov })).toEqual([]);
   });
-  it("recovers only what was already paid", () => {
-    expect(recoveryAfter(3000, 3000, -1820)).toBe(1820);
-    expect(recoveryAfter(3000, 2000, -1820)).toBe(820);
-    expect(recoveryAfter(3000, 0, -1820)).toBe(0);
-    expect(recoveryAfter(3000, 3000, 500)).toBe(0);
+  it("recovers only what was already paid (net balance = earned − paid)", () => {
+    expect(addedOverpayment(0, -1820)).toBe(1820);
+    expect(addedOverpayment(1000, -1820)).toBe(820);
+    expect(addedOverpayment(3000, -1820)).toBe(0);
+    expect(addedOverpayment(0, 500)).toBe(0);
   });
 });
 

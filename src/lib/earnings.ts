@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { monthRange } from "./format";
-import { payoutBalance, reversedShareFromMeta } from "./sales-core";
+import { ledgerBalance, reversedShareFromMeta, type LedgerBalance } from "./sales-core";
 
 export type Funnel = {
   calls: number;
@@ -164,17 +164,52 @@ export async function reversedInMonth(monthKey: string, userIds: string[]): Prom
   return new Map([...all].filter(([id]) => ids.has(id)));
 }
 
-/** What each user was still owed (+) or had been overpaid (−) across every month before `monthKey`. */
-export async function carriedBalances(monthKey: string, userIds: string[]): Promise<Map<string, number>> {
-  const { start } = monthRange(monthKey);
-  const [earned, paid] = await Promise.all([
-    db.sale.groupBy({ by: ["userId"], where: { userId: { in: userIds }, status: "APPROVED", decidedAt: { lt: start } }, _sum: { agentPayout: true } }),
-    db.payout.groupBy({ by: ["userId"], where: { userId: { in: userIds }, month: { lt: monthKey }, voidedAt: null }, _sum: { amount: true } }),
-  ]);
-  const out = new Map<string, number>();
-  for (const e of earned) out.set(e.userId, e._sum.agentPayout ?? 0);
-  for (const p of paid) out.set(p.userId, (out.get(p.userId) ?? 0) - (p._sum.amount ?? 0));
+type Tx = Prisma.TransactionClient | typeof db;
+
+/**
+ * THE money ledger: one net balance per agent, carry included. Used by the payout
+ * sheet, the earnings tile, the Pay dialog, the markPaid guard and every clawback
+ * check, so they can never disagree.
+ *
+ * With a month: `carried` = everything before it, `share` / `paid` = that month.
+ * With null: everything up to now (any month), `carried` = 0. Pass the
+ * transaction when the result guards a write.
+ */
+export async function ledgerBalances(userIds: string[], month: string | null, tx: Tx = db): Promise<Map<string, LedgerBalance>> {
+  const out = new Map<string, LedgerBalance>();
+  if (!userIds.length) return out;
+  const users = { userId: { in: userIds } };
+  const earnedSum = (decidedAt: Prisma.DateTimeFilter | undefined) =>
+    tx.sale.groupBy({ by: ["userId"], where: { ...users, status: "APPROVED", ...(decidedAt ? { decidedAt } : {}) }, _sum: { agentPayout: true } });
+  const paidSum = (m: Prisma.StringFilter | undefined) =>
+    tx.payout.groupBy({ by: ["userId"], where: { ...users, voidedAt: null, ...(m ? { month: m } : {}) }, _sum: { amount: true } });
+  const toMap = <T extends { userId: string; _sum: Record<string, number | null> }>(rows: T[]) =>
+    new Map(rows.map((r) => [r.userId, Object.values(r._sum)[0] ?? 0]));
+
+  let carried = new Map<string, number>();
+  let share: Map<string, number>;
+  let paid: Map<string, number>;
+  if (month) {
+    const { start, end } = monthRange(month);
+    const [eBefore, pBefore, eIn, pIn] = await Promise.all([
+      earnedSum({ lt: start }), paidSum({ lt: month }), earnedSum({ gte: start, lt: end }), paidSum({ equals: month }),
+    ]);
+    const eb = toMap(eBefore);
+    const pb = toMap(pBefore);
+    carried = new Map(userIds.map((id) => [id, (eb.get(id) ?? 0) - (pb.get(id) ?? 0)]));
+    share = toMap(eIn);
+    paid = toMap(pIn);
+  } else {
+    const [e, p] = await Promise.all([earnedSum(undefined), paidSum(undefined)]);
+    share = toMap(e);
+    paid = toMap(p);
+  }
+  for (const id of userIds) out.set(id, ledgerBalance({ carried: carried.get(id) ?? 0, share: share.get(id) ?? 0, paid: paid.get(id) ?? 0 }));
   return out;
+}
+
+export async function ledgerBalanceOf(userId: string, month: string | null, tx: Tx = db): Promise<LedgerBalance> {
+  return (await ledgerBalances([userId], month, tx)).get(userId)!;
 }
 
 /** Per-agent payout sheet for a month. Voided payouts are ignored. */
@@ -186,26 +221,25 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
     orderBy: { name: "asc" },
   });
   const ids = users.map((u) => u.id);
-  const [carry, agg, paid, reversed] = await Promise.all([
-    carriedBalances(monthKey, ids),
+  const [ledger, agg, reversed] = await Promise.all([
+    ledgerBalances(ids, monthKey),
     db.sale.groupBy({
       by: ["userId"],
       where: { userId: { in: ids }, status: "APPROVED", decidedAt: { gte: start, lt: end } },
       _count: true,
       _sum: { earning: true, agentPayout: true },
     }),
-    db.payout.groupBy({ by: ["userId"], where: { userId: { in: ids }, month: monthKey, voidedAt: null }, _sum: { amount: true } }),
     reversedInMonth(monthKey, ids),
   ]);
   const am = new Map(agg.map((a) => [a.userId, a]));
-  const pm = new Map(paid.map((p) => [p.userId, p._sum.amount ?? 0]));
   return users
     .map((u) => {
       const a = am.get(u.id);
       const direct = u.role === "ADMIN";
       const gross = a?._sum.earning ?? 0;
-      const share = direct ? 0 : (a?._sum.agentPayout ?? 0);
-      const p = pm.get(u.id) ?? 0;
+      const l = ledger.get(u.id)!;
+      const share = direct ? 0 : l.share;
+      const carried = direct ? 0 : l.carried;
       return {
         userId: u.id,
         name: direct ? `${u.name} (agency direct)` : u.name,
@@ -217,10 +251,11 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
         gross,
         share,
         margin: gross - share,
-        paid: p,
+        paid: l.paid,
         // One net balance per agent: this month plus whatever was left unpaid (or overpaid) before it.
-        ...payoutBalance(share + (direct ? 0 : (carry.get(u.id) ?? 0)), p),
-        carried: direct ? 0 : (carry.get(u.id) ?? 0),
+        due: direct ? 0 : l.due,
+        overpaid: direct ? 0 : l.overpaid,
+        carried,
         reversed: direct ? 0 : (reversed.get(u.id) ?? 0),
       };
     })

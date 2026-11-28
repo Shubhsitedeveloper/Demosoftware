@@ -5,18 +5,19 @@ import { z } from "zod";
 import { actionUser } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { db } from "@/lib/db";
-import { audit } from "@/lib/audit";
 import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
 import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
 import {
-  addToTotals, emptyTotals, isDecided, isDowngrade, maskedPhoneHint, normRef, parseAmount, parseReportDate, productScore, resolveStatus,
+  addToTotals, emptyTotals, isDecided, isDowngrade, maskedPhoneHint, normRef, parseAmount, parseReportDate, pickSaleFor, productScore, resolveStatus,
   type Totals,
 } from "@/lib/gromo-report";
 import { formatINR } from "@/lib/format";
 import { statusKey } from "@/lib/report-columns";
-import { istMonthKey, planSaleChange, recoveryAfter, shareFor, type SaleChange, type SaleMoney } from "@/lib/sales-core";
-import { lastApprovals, paidInMonth, shareInMonth, syncLeadStatus } from "@/lib/sales";
+import { addedOverpayment, istMonthKey, planSaleChange, shareFor, type SaleChange, type SaleMoney } from "@/lib/sales-core";
+import { lastApprovals, salesByReference, syncLeadStatus } from "@/lib/sales";
+import { ledgerBalances } from "@/lib/earnings";
+import { clientInfo } from "@/lib/request";
 import { optionsSchema, rowsSchema, type ReportOptions, type ReportRow } from "./schema";
 export type { ReportOptions, ReportRow };
 
@@ -34,7 +35,8 @@ export type PlanRow = {
   earningFrom: "report" | "kept" | "restored" | "card" | null;
   /** Month (YYYY-MM) the earning is counted in, for approvals. */
   countsIn: string | null;
-  by: "reference" | "phone";
+  /** "last4" = masked mobile (last 4 digits) plus the card name: check these rows. */
+  by: "reference" | "phone" | "last4";
   /** This row reverses a decided sale (only applied when corrections are allowed). */
   correction: boolean;
   /** Money already recorded for the agent that this row takes away. */
@@ -50,8 +52,23 @@ export type UnmatchedRow = {
   /** No sale in the CRM for a row we understood: the admin can create one from it. */
   creatable?: boolean;
 };
-/** Agent share a report takes back from one month, and what must be recovered if it was already paid. */
-export type Clawback = { agentId: string; agent: string; month: string; removed: number; paid: number; recover: number };
+/**
+ * Agent share a report takes back from one agent, and what must be recovered. Uses the
+ * same net ledger as the payout sheet (every month, carry included): `recover` is only
+ * the overpayment this report ADDS, not money already overpaid before it.
+ */
+export type Clawback = {
+  agentId: string;
+  agent: string;
+  /** Months the share is taken back from (YYYY-MM). */
+  months: string[];
+  removed: number;
+  /** Share the same report adds for this agent (new approvals), which offsets the loss. */
+  added: number;
+  /** Net balance before applying: positive = still owed to the agent, negative = already overpaid. */
+  balance: number;
+  recover: number;
+};
 export type ReportTotals = {
   /** Every row whose status is understood. */
   report: Totals;
@@ -96,14 +113,20 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     return n ? { last4: n.slice(-4), hash: phoneHash(n) } : null;
   });
   const hashes = [...new Set(hashByRow.flatMap((h) => (h ? [h.hash] : [])))];
+  // Masked mobiles ("XXXXXX1234"): matched on the last 4 digits plus the card name, only when nothing else matches.
+  const hints = [...new Set(rows.flatMap((r, i) => (!hashByRow[i] && r.product ? [maskedPhoneHint(r.phone)] : [])).filter((h): h is string => !!h))];
 
-  const [byRefSales, leads] = await Promise.all([
-    refs.length ? loadSales({ OR: [{ reference: { in: refs, mode: "insensitive" } }, { id: { in: rawRefs } }] }) : Promise.resolve([] as SaleRow[]),
+  const [refIds, leads] = await Promise.all([
+    salesByReference(refs),
     hashes.length ? db.lead.findMany({ where: { phoneHash: { in: hashes } }, select: { id: true, phoneHash: true } }) : Promise.resolve([]),
   ]);
-  const byPhoneSales = leads.length ? await loadSales({ leadId: { in: leads.map((l) => l.id) } }) : [];
+  const [byRefSales, byPhoneSales, byHintSales] = await Promise.all([
+    refs.length ? loadSales({ id: { in: [...new Set([...refIds.map((r) => r.id), ...rawRefs])] } }) : Promise.resolve([] as SaleRow[]),
+    leads.length ? loadSales({ leadId: { in: leads.map((l) => l.id) } }) : Promise.resolve([] as SaleRow[]),
+    hints.length ? loadSales({ reference: null, lead: { phoneLast4: { in: hints } } }) : Promise.resolve([] as SaleRow[]),
+  ]);
   // What a reversed sale had when it was last approved, so re-approving it works exactly like the Update dialog.
-  const previous = await lastApprovals([...new Set([...byRefSales, ...byPhoneSales].filter((s) => s.status !== "APPROVED").map((s) => s.id))]);
+  const previous = await lastApprovals([...new Set([...byRefSales, ...byPhoneSales, ...byHintSales].filter((s) => s.status !== "APPROVED").map((s) => s.id))]);
 
   const refMap = new Map<string, SaleRow[]>();
   for (const s of byRefSales) {
@@ -114,6 +137,8 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
   }
   const leadSales = new Map<string, SaleRow[]>();
   for (const s of byPhoneSales) leadSales.set(s.lead.phoneHash, [...(leadSales.get(s.lead.phoneHash) ?? []), s]);
+  const hintSales = new Map<string, SaleRow[]>();
+  for (const s of byHintSales) hintSales.set(s.lead.phoneLast4, [...(hintSales.get(s.lead.phoneLast4) ?? []), s]);
 
   const updates: Internal[] = [];
   const held: (Internal & { reason: string })[] = [];
@@ -154,7 +179,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
 
     // ---- find the sale ----------------------------------------------------
     let sale: SaleRow | null = null;
-    let by: "reference" | "phone" = "reference";
+    let by: PlanRow["by"] = "reference";
     if (r.reference) {
       const c = refMap.get(normRef(r.reference)) ?? [];
       sale = c.length > 1 ? [...c].sort((a, b) => productScore(r.product, b.product) - productScore(r.product, a.product))[0] : (c[0] ?? null);
@@ -170,27 +195,37 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
         continue;
       }
     }
-    if (!sale && ph) {
-      by = "phone";
-      const c = leadSales.get(ph.hash) ?? [];
-      if (c.length === 1) sale = c[0];
-      else if (c.length > 1) {
-        const scored = c.map((s) => ({ s, n: productScore(r.product, s.product) })).sort((a, b) => b.n - a.n);
-        if (scored[0].n > 0 && scored[0].n > (scored[1]?.n ?? 0)) sale = scored[0].s;
-        else {
-          unmatched.push({ ...base, reason: `Customer has ${c.length} cards in progress and the card name does not say which one. Add the reference in Sales.` });
-          continue;
-        }
+    // No sale holds this reference. A mobile number may still find it, but only among sales that have
+    // no reference yet (one with a different reference is another application) and, when the row names
+    // a card, only for that card. Anything else is "not in the CRM" and can be created.
+    const hint = !ph ? maskedPhoneHint(r.phone) : null;
+    let ambiguous: string | null = null;
+    if (!sale && (ph || hint)) {
+      by = ph ? "phone" : "last4";
+      const pool = ph ? (leadSales.get(ph.hash) ?? []) : (hintSales.get(hint!) ?? []);
+      const pick = pickSaleFor(r, pool, { requireCard: !ph });
+      if (pick && "sale" in pick) sale = pick.sale;
+      else if (pick) {
+        ambiguous = ph
+          ? `Customer has ${pick.ambiguous} cards in progress and the card name does not say which one. Add the reference in Sales.`
+          : `${pick.ambiguous} sales match the last 4 digits ${hint} and this card. Add the reference in Sales.`;
       }
+    }
+    if (ambiguous) {
+      unmatched.push({ ...base, phoneLast4: base.phoneLast4 || hint || "", reason: ambiguous });
+      continue;
     }
     if (!sale) {
       addToTotals(notInCrm, to, parseAmount(r.payout));
       const readable = !(to === "APPROVED" && r.payout.trim() && parseAmount(r.payout) == null);
-      const findable = !!r.reference || !!ph || !!maskedPhoneHint(r.phone);
+      // A masked mobile alone is matched later by its last 4 digits plus the card name, so it needs a card name.
+      const findable = !!r.reference || !!ph || (!!hint && !!r.product);
       unmatched.push({
         ...base,
-        phoneLast4: base.phoneLast4 || maskedPhoneHint(r.phone) || "",
-        reason: !findable ? "No reference or mobile number" : readable ? "No matching sale in the CRM" : `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`,
+        phoneLast4: base.phoneLast4 || hint || "",
+        reason: !findable
+          ? hint ? "Only the last 4 digits and no card name or reference, so this row could never be matched again" : "No reference or mobile number"
+          : readable ? "No matching sale in the CRM" : `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`,
         creatable: findable && readable,
       });
       continue;
@@ -241,7 +276,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       date,
     });
     const next = change.next;
-    const setReference = by === "phone" && r.reference && !sale.reference ? normRef(r.reference) : null;
+    const setReference = by !== "reference" && r.reference && !sale.reference ? normRef(r.reference) : null;
     // Lowering money that is already recorded is as serious as reversing the status.
     const lowers = change.lowering;
     const correction = isDowngrade(from, to) || lowers;
@@ -308,28 +343,31 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
 }
 
 /**
- * Agent share the updates take away, per agent and month (approved sales count by
- * decision date), and how much of it was already paid out and must be recovered.
- * Same rule as the manual Update dialog.
+ * Agent share the updates take away, per agent, and how much of it must be recovered.
+ * Same net ledger (all months, carry included) and the same rule as the Update dialog:
+ * only the overpayment this report adds counts, after any approvals it adds for the agent.
  */
 async function clawbacksFor(updates: Internal[]): Promise<Clawback[]> {
-  const net = new Map<string, { agentId: string; agent: string; month: string; delta: number }>();
+  const per = new Map<string, { agentId: string; agent: string; months: Set<string>; removed: number; added: number }>();
   for (const u of updates) {
+    if (!u.change.moves.length) continue;
+    const e = per.get(u.sale.userId) ?? { agentId: u.sale.userId, agent: u.sale.user.name, months: new Set<string>(), removed: 0, added: 0 };
     for (const m of u.change.moves) {
-      const k = `${u.sale.userId}|${m.month}`;
-      const e = net.get(k) ?? { agentId: u.sale.userId, agent: u.sale.user.name, month: m.month, delta: 0 };
-      e.delta += m.delta;
-      net.set(k, e);
+      if (m.delta < 0) {
+        e.removed -= m.delta;
+        e.months.add(m.month);
+      } else e.added += m.delta;
     }
+    per.set(u.sale.userId, e);
   }
-  const losses = [...net.values()].filter((e) => e.delta < 0 && e.agentId);
-  const out = await Promise.all(
-    losses.map(async (e) => {
-      const [share, paid] = await Promise.all([shareInMonth(e.agentId, e.month), paidInMonth(e.agentId, e.month)]);
-      return { agentId: e.agentId, agent: e.agent, month: e.month, removed: -e.delta, paid, recover: recoveryAfter(share, paid, e.delta) };
-    }),
-  );
-  return out.sort((a, b) => b.recover - a.recover || b.removed - a.removed || a.agent.localeCompare(b.agent) || a.month.localeCompare(b.month));
+  const losers = [...per.values()].filter((e) => e.removed > 0);
+  const ledger = await ledgerBalances(losers.map((e) => e.agentId), null);
+  return losers
+    .map((e) => {
+      const balance = ledger.get(e.agentId)?.balance ?? 0;
+      return { agentId: e.agentId, agent: e.agent, months: [...e.months].sort(), removed: e.removed, added: e.added, balance, recover: addedOverpayment(balance, e.added - e.removed) };
+    })
+    .sort((a, b) => b.recover - a.recover || b.removed - a.removed || a.agent.localeCompare(b.agent));
 }
 
 const publicRow = ({ sale: _s, change: _c, setReference: _r, leadId: _l, ...m }: Internal): PlanRow => m;
@@ -361,23 +399,22 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
     const p = await plan(parsed, opts);
     if (p.unknownStatuses.length) throw new Error("Some statuses are still not recognised. Choose what they mean (or Skip) and preview again.");
 
-    // A reference can belong to one sale only.
-    const newRefs = p.updates.flatMap((u) => (u.setReference ? [u.setReference] : []));
-    const taken = newRefs.length ? new Set((await db.sale.findMany({ where: { reference: { in: newRefs } }, select: { reference: true } })).map((s) => s.reference)) : new Set<string | null>();
-
-    let changed = 0;
-    let corrections = 0;
-    const CHUNK = 100;
-    for (let i = 0; i < p.updates.length; i += CHUNK) {
-      const chunk = p.updates.slice(i, i + CHUNK);
+    const { ip } = await clientInfo().catch(() => ({ ip: "system" }));
+    const corrections = p.updates.filter((u) => u.correction).length;
+    // All of it or nothing: one transaction, so a failure can never leave a report half applied.
+    try {
       await db.$transaction(
         async (tx) => {
-          for (const u of chunk) {
+          // A reference can belong to one sale only (any spelling), checked inside the transaction.
+          const newRefs = p.updates.flatMap((u) => (u.setReference ? [u.setReference] : []));
+          const taken = new Set((await salesByReference(newRefs, tx)).map((s) => s.ref));
+          for (const u of p.updates) {
             const next = u.change.next;
             const ref = u.setReference && !taken.has(u.setReference) ? u.setReference : null;
             if (ref) taken.add(ref);
-            await tx.sale.update({
-              where: { id: u.saleId },
+            // Only if the sale is still exactly what the preview was planned on.
+            const res = await tx.sale.updateMany({
+              where: { id: u.saleId, userId: u.sale.userId, status: u.sale.status, earning: u.sale.earning, agentPayout: u.sale.agentPayout, decidedAt: u.sale.decidedAt },
               data: {
                 status: next.status,
                 earning: next.earning,
@@ -388,8 +425,9 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
                 ...(ref ? { reference: ref } : {}),
               },
             });
+            if (res.count !== 1) throw new StaleSale();
           }
-          const statusChanges = chunk.filter((u) => u.from !== u.to);
+          const statusChanges = p.updates.filter((u) => u.from !== u.to);
           if (statusChanges.length) {
             await tx.activity.createMany({
               data: statusChanges.map((u) => ({
@@ -402,7 +440,7 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
           }
           // Money that is taken away or comes back is remembered: a later re-approval restores the real
           // amount and its first approval month, and the payout sheet shows what was reversed.
-          const moneyChanges = chunk.filter((u) => u.change.reversing || u.change.lowering || u.change.restoring || (u.sale.earning > 0 && u.change.next.earning !== u.sale.earning));
+          const moneyChanges = p.updates.filter((u) => u.change.reversing || u.change.lowering || u.change.restoring || (u.sale.earning > 0 && u.change.next.earning !== u.sale.earning));
           if (moneyChanges.length) {
             await tx.auditLog.createMany({
               data: moneyChanges.map((u) => ({
@@ -410,6 +448,7 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
                 action: "sale.report",
                 entity: "sale",
                 entityId: u.saleId,
+                ip,
                 meta: JSON.stringify({
                   from: u.from,
                   to: u.to,
@@ -422,26 +461,39 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
               })),
             });
           }
-          for (const leadId of new Set(chunk.map((u) => u.leadId))) await syncLeadStatus(leadId, tx);
+          for (const leadId of new Set(p.updates.map((u) => u.leadId))) await syncLeadStatus(leadId, tx);
+          // The summary is part of the same transaction: there is never an import without its record.
+          await tx.auditLog.create({
+            data: {
+              userId: user.id,
+              action: "sale.report_import",
+              entity: "sale",
+              ip,
+              meta: JSON.stringify({
+                rows: parsed.length,
+                updated: p.updates.length,
+                unchanged: p.unchanged,
+                held: p.held.length,
+                unmatched: p.unmatched.length,
+                corrections,
+                allowCorrections: opts.allowCorrections,
+                mappedStatuses: Object.keys(opts.statusMap).length,
+                ...(p.clawbacks.length ? { removedShare: p.clawbacks.reduce((n, c) => n + c.removed, 0), toRecover: p.clawbacks.reduce((n, c) => n + c.recover, 0) } : {}),
+              }).slice(0, 4000),
+            },
+          });
         },
-        { timeout: 60_000, maxWait: 10_000 },
+        { timeout: 180_000, maxWait: 10_000 },
       );
-      changed += chunk.length;
-      corrections += chunk.filter((u) => u.correction).length;
+    } catch (e) {
+      if (e instanceof StaleSale) throw new Error("Some sales were changed while the report was being applied, so nothing was changed. Preview the report again.");
+      throw e;
     }
+    const changed = p.updates.length;
 
-    await audit(user.id, "sale.report_import", "sale", undefined, {
-      rows: parsed.length,
-      updated: changed,
-      unchanged: p.unchanged,
-      held: p.held.length,
-      unmatched: p.unmatched.length,
-      corrections,
-      allowCorrections: opts.allowCorrections,
-      mappedStatuses: Object.keys(opts.statusMap).length,
-      ...(p.clawbacks.length ? { removedShare: p.clawbacks.reduce((n, c) => n + c.removed, 0), toRecover: p.clawbacks.reduce((n, c) => n + c.recover, 0) } : {}),
-    });
     for (const path of ["/sales", "/earnings", "/leaderboard", "/dashboard", "/leads"]) revalidatePath(path);
     return { updated: changed, unchanged: p.unchanged, held: p.held.length, unmatched: p.unmatched.length, corrections };
   });
 }
+
+class StaleSale extends Error {}

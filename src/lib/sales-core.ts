@@ -138,11 +138,33 @@ export function planSaleChange(
 }
 
 /**
- * What an agent must pay back for one month after `delta` (net change, usually
- * negative) is applied to it, given what they earned and were paid before.
+ * One agent's money, net across months (the single ledger used by the payout
+ * sheet, the earnings tile, the Pay dialog, the payment guard and every clawback
+ * check): what was left from earlier months (+ unpaid, − overpaid), what was
+ * earned in the period, and what was paid for it.
  */
-export function recoveryAfter(monthShare: number, monthPaid: number, delta: number): number {
-  return delta < 0 ? clawbackAmount(monthShare, monthPaid, -delta) : 0;
+export type LedgerEntry = { carried: number; share: number; paid: number };
+export type LedgerBalance = LedgerEntry & {
+  /** carried + share − paid: positive = still owed to the agent, negative = overpaid. */
+  balance: number;
+  due: number;
+  overpaid: number;
+};
+
+export function ledgerBalance(e: LedgerEntry): LedgerBalance {
+  const balance = e.carried + e.share - e.paid;
+  return { ...e, balance, ...payoutBalance(e.carried + e.share, e.paid) };
+}
+
+/**
+ * How much MORE the agent ends up overpaid (to be recovered) when `delta` (net
+ * change to their earned share, usually negative) is applied to a net `balance`.
+ * Money they were already overpaid before, or that is still unpaid, is not
+ * counted: only what this change adds.
+ */
+export function addedOverpayment(balance: number, delta: number): number {
+  if (delta >= 0) return 0;
+  return Math.max(0, -(balance + delta)) - Math.max(0, -balance);
 }
 
 /**

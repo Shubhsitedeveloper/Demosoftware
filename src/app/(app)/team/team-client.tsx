@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { KeyRound, MoreHorizontal, Pencil, Plus, Power, RefreshCw, ShieldOff, Target as TargetIcon, Copy } from "lucide-react";
-import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -56,8 +57,37 @@ function genPassword() {
   return p;
 }
 
-function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; onDone: () => void }) {
+/**
+ * "Confirm it's you": the signed-in admin's own password, plus a code when they use two-step
+ * sign-in. Asked before changing anyone's sign-in details (password, two-step, email).
+ * Field names authPassword / authCode are read by the server actions.
+ */
+function ConfirmItsYou({ meTwoStep }: { meTwoStep: boolean }) {
+  return (
+    <fieldset className="space-y-3 rounded-xl border border-border p-4">
+      <legend className="px-1 text-sm font-medium">Confirm it&apos;s you</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Your password" htmlFor="auth-pw">
+          <Input id="auth-pw" name="authPassword" type="password" required autoComplete="current-password" />
+        </Field>
+        {meTwoStep && (
+          <Field label="Code from your app" htmlFor="auth-code" hint="Or one of your recovery codes">
+            <Input id="auth-code" name="authCode" required inputMode="numeric" autoComplete="one-time-code" maxLength={20} className="tnum tracking-widest" />
+          </Field>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
+function reauthFrom(fd: FormData) {
+  return { password: String(fd.get("authPassword") ?? ""), code: String(fd.get("authCode") ?? "") || undefined };
+}
+
+function UserForm({ row, leaders, meTwoStep, onDone }: { row?: TeamRow; leaders: Leader[]; meTwoStep: boolean; onDone: () => void }) {
   const [role, setRole] = useState<Role>(row?.role ?? "AGENT");
+  const [email, setEmail] = useState(row?.email ?? "");
+  const emailChanged = !!row && email.trim().toLowerCase() !== row.email.toLowerCase();
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [pending, start] = useTransition();
@@ -88,7 +118,7 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" htmlFor="u-name"><Input id="u-name" name="name" required defaultValue={row?.name} maxLength={80} /></Field>
-        <Field label="Email" htmlFor="u-email"><Input id="u-email" name="email" type="email" required defaultValue={row?.email} autoComplete="off" /></Field>
+        <Field label="Email" htmlFor="u-email"><Input id="u-email" name="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off" /></Field>
         <Field label="Role" htmlFor="u-role">
           <Select id="u-role" name="role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
             {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
@@ -108,6 +138,12 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
         <Field label="GroMo partner ID" htmlFor="u-gromo"><Input id="u-gromo" name="gromoId" defaultValue={row?.gromoId ?? ""} maxLength={40} /></Field>
         <Field label="Phone (optional)" htmlFor="u-phone" className="sm:col-span-2"><Input id="u-phone" name="phone" inputMode="tel" defaultValue={row?.phone ?? ""} maxLength={20} /></Field>
       </div>
+      {emailChanged && (
+        <>
+          <p className="text-sm text-fg-muted">{row.name} will sign in with the new email and is signed out on all devices.</p>
+          <ConfirmItsYou meTwoStep={meTwoStep} />
+        </>
+      )}
       {!row && (
         <Field label="Initial password" htmlFor="u-pw" hint="At least 10 characters, with letters and numbers. The user must choose their own password when they first sign in.">
           <div className="flex gap-2">
@@ -128,7 +164,7 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
   );
 }
 
-function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
+function ResetForm({ row, meTwoStep, onDone }: { row: TeamRow; meTwoStep: boolean; onDone: () => void }) {
   const [pw, setPw] = useState("");
   const [pending, start] = useTransition();
   return (
@@ -146,9 +182,9 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
     >
     <form
       id="reset-form"
-      action={() =>
+      action={(fd) =>
         start(async () => {
-          const res = await resetPasswordAction(row.id, pw);
+          const res = await resetPasswordAction(row.id, pw, reauthFrom(fd));
           if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
         })
       }
@@ -163,30 +199,41 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
           <Copy className="h-3.5 w-3.5" /> Copy password
         </button>
       )}
+      <ConfirmItsYou meTwoStep={meTwoStep} />
     </form>
     </Dialog>
   );
 }
 
 /** For a colleague who lost both their phone and their recovery codes. */
-function TwoStepOffDialog({ row, onDone }: { row: TeamRow; onDone: () => void }) {
+function TwoStepOffDialog({ row, meTwoStep, onDone }: { row: TeamRow; meTwoStep: boolean; onDone: () => void }) {
   const [pending, start] = useTransition();
   return (
-    <ConfirmDialog
+    <Dialog
       open
       onClose={onDone}
-      danger
-      loading={pending}
+      className="sm:max-w-md"
       title="Turn off two-step sign-in?"
       description={`${row.name} will sign in with only their password and is signed out on all devices. Do this only after confirming with them in person or on a call that they lost their phone and recovery codes.`}
-      confirmLabel="Turn off"
-      onConfirm={() =>
-        start(async () => {
-          const res = await resetTwoStepAction(row.id);
-          if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
-        })
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onDone} disabled={pending} data-autofocus>Cancel</Button>
+          <Button type="submit" form="twostep-off-form" variant="danger" loading={pending}>Turn off</Button>
+        </>
       }
-    />
+    >
+      <form
+        id="twostep-off-form"
+        action={(fd) =>
+          start(async () => {
+            const res = await resetTwoStepAction(row.id, reauthFrom(fd));
+            if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
+          })
+        }
+      >
+        <ConfirmItsYou meTwoStep={meTwoStep} />
+      </form>
+    </Dialog>
   );
 }
 
@@ -307,7 +354,12 @@ function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolea
           {isAdmin && (
             <>
               <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "edit", row }); }}><Pencil className="h-4 w-4" /> Edit user</button>
-              <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "reset", row }); }}><KeyRound className="h-4 w-4" /> Reset password</button>
+              {row.id === meId ? (
+                // Your own password needs your current one: no reset from here.
+                <Link className={item} role="menuitem" href="/change-password"><KeyRound className="h-4 w-4" /> Change my password</Link>
+              ) : (
+                <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "reset", row }); }}><KeyRound className="h-4 w-4" /> Reset password</button>
+              )}
               {row.twoStep && row.id !== meId && (
                 <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "twostep", row }); }}><ShieldOff className="h-4 w-4" /> Turn off two-step sign-in</button>
               )}
@@ -342,6 +394,7 @@ function TargetCell({ row }: { row: TeamRow }) {
 
 export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; leaders: Leader[]; isAdmin: boolean; meId: string }) {
   const [modal, setModal] = useState<ModalState>(null);
+  const meTwoStep = rows.some((r) => r.id === meId && r.twoStep);
   const close = () => setModal(null);
   const status = (r: TeamRow) =>
     !r.active ? <Badge tone="muted">Inactive</Badge> : (
@@ -426,12 +479,12 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
         ))}
       </ul>
 
-      {modal?.kind === "create" && <UserForm leaders={leaders} onDone={close} />}
-      {modal?.kind === "edit" && <UserForm key={modal.row.id} row={modal.row} leaders={leaders} onDone={close} />}
-      {modal?.kind === "reset" && <ResetForm row={modal.row} onDone={close} />}
+      {modal?.kind === "create" && <UserForm leaders={leaders} meTwoStep={meTwoStep} onDone={close} />}
+      {modal?.kind === "edit" && <UserForm key={modal.row.id} row={modal.row} leaders={leaders} meTwoStep={meTwoStep} onDone={close} />}
+      {modal?.kind === "reset" && <ResetForm row={modal.row} meTwoStep={meTwoStep} onDone={close} />}
       {modal?.kind === "target" && <TargetForm row={modal.row} onDone={close} />}
       {modal?.kind === "deactivate" && <DeactivateDialog row={modal.row} rows={rows} onDone={close} />}
-      {modal?.kind === "twostep" && <TwoStepOffDialog row={modal.row} onDone={close} />}
+      {modal?.kind === "twostep" && <TwoStepOffDialog row={modal.row} meTwoStep={meTwoStep} onDone={close} />}
     </>
   );
 }

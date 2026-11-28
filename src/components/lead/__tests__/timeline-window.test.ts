@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TIMELINE_MAX, TIMELINE_PAGE, timelineLimit, timelineWindow } from "../timeline-window";
+import { TIMELINE_MAX, TIMELINE_PAGE, TIMELINE_PHONE_FIRST, phoneStartsCollapsed, timelineLimit, timelineWindow } from "../timeline-window";
 
 const at = (n: number) => ({ id: String(n), at: new Date(2026, 0, 1, 0, n) });
 
@@ -45,5 +45,19 @@ describe("timelineWindow", () => {
     const items = [at(1), at(2)];
     timelineWindow(items, 20);
     expect(items.map((i) => i.id)).toEqual(["1", "2"]);
+  });
+});
+
+describe("phoneStartsCollapsed", () => {
+  it("collapses the first page when it has more than the phone preview", () => {
+    expect(phoneStartsCollapsed(TIMELINE_PHONE_FIRST + 1, TIMELINE_PAGE)).toBe(true);
+    expect(phoneStartsCollapsed(TIMELINE_PAGE, TIMELINE_PAGE)).toBe(true);
+  });
+  it("shows everything when there is nothing to hide", () => {
+    expect(phoneStartsCollapsed(0, TIMELINE_PAGE)).toBe(false);
+    expect(phoneStartsCollapsed(TIMELINE_PHONE_FIRST, TIMELINE_PAGE)).toBe(false);
+  });
+  it("stays open once the person asked for older entries", () => {
+    expect(phoneStartsCollapsed(40, TIMELINE_PAGE * 2)).toBe(false);
   });
 });

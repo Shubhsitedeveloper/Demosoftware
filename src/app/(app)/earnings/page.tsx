@@ -1,4 +1,4 @@
-import { targetFor, targetsFor } from "@/lib/earnings";
+import { targetFor } from "@/lib/earnings";
 import Link from "next/link";
 import { ArrowLeft, BadgeIndianRupee, Clock, Download, HandCoins, Landmark, PiggyBank, TriangleAlert, Wallet, CheckCircle2 } from "lucide-react";
 import { notFound } from "next/navigation";
@@ -6,8 +6,8 @@ import { requireUser, type CurrentUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { visibleUserIds } from "@/lib/access";
 import { formatDate, formatINR, formatNum, monthKey, monthLabel, monthRange, plural } from "@/lib/format";
-import { carriedBalances, payoutSheet, recentMonths, validMonth } from "@/lib/earnings";
-import { appliedSharePercent, payoutBalance, shareFor } from "@/lib/sales-core";
+import { ledgerBalanceOf, payoutSheet, recentMonths, validMonth } from "@/lib/earnings";
+import { appliedSharePercent, shareFor } from "@/lib/sales-core";
 import { PageHeader, Stat, EmptyState, Table, Avatar, Progress } from "@/components/ui/misc";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -62,7 +62,9 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
     db.payout.findMany({ where: { userId: subject.id, month }, orderBy: [{ paidAt: "desc" }, { id: "asc" }] }),
     targetFor(subject.id, month),
   ]);
-  const carried = subject.role === "ADMIN" ? 0 : ((await carriedBalances(month, [subject.id])).get(subject.id) ?? 0);
+  // The same net ledger as the payout sheet, the Pay dialog and the payment guard.
+  const ledger = subject.role === "ADMIN" ? null : await ledgerBalanceOf(subject.id, month);
+  const carried = ledger?.carried ?? 0;
   const products = await db.product.findMany({
     where: { id: { in: [...new Set([...byProduct, ...appliedByProduct].map((g) => g.productId))] } },
     select: { id: true, name: true, bank: true, commission: true },
@@ -73,7 +75,8 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
   const gross = totals._sum.earning ?? 0;
   const earned = subject.role === "ADMIN" ? 0 : (totals._sum.agentPayout ?? 0);
   const paid = payouts.filter((p) => !p.voidedAt).reduce((n, p) => n + p.amount, 0);
-  const { due, overpaid } = payoutBalance(earned + carried, paid);
+  const due = ledger?.due ?? 0;
+  const overpaid = ledger?.overpaid ?? 0;
   const appliedCount = appliedByProduct.reduce((n, g) => n + g._count, 0);
   const pipeline = Math.round(appliedByProduct.reduce((n, g) => n + g._count * (pm.get(g.productId)?.commission ?? 0), 0) * (sharePct / 100) * 0.6);
   const cards = byProduct
@@ -86,7 +89,7 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
   return (
     <div className="animate-in">
       {!self && (
-        <Link href={`/earnings?month=${month}`} className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm text-fg-muted hover:text-fg">
+        <Link href={`/earnings?month=${month}`} className="mb-3 inline-flex min-h-11 items-center gap-1.5 text-sm text-fg-muted hover:text-fg">
           <ArrowLeft className="h-4 w-4" aria-hidden /> All agents
         </Link>
       )}
@@ -172,7 +175,7 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
                 {approved.map((a) => (
                   <li key={a.id} className="flex items-start justify-between gap-3 px-5 py-3">
                     <div className="min-w-0">
-                      <Link href={`/leads/${a.lead.id}`} prefetch={false} className="font-medium hover:text-primary">{a.lead.name}</Link>
+                      <Link href={`/leads/${a.lead.id}`} prefetch={false} className="inline-flex min-h-11 items-center font-medium hover:text-primary">{a.lead.name}</Link>
                       <p className="truncate text-xs text-fg-muted">{a.product.bank} {a.product.name} · approved {formatDate(a.decidedAt)}</p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
                         <Badge tone={a.source === "REPORT" ? "success" : "neutral"}>{a.source === "REPORT" ? "GroMo report" : "Entered manually"}</Badge>
@@ -239,7 +242,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
       </span>
     );
   const nameCell = (r: (typeof rows)[number]) => (
-    <Link href={`/earnings?month=${month}&agent=${r.userId}`} prefetch={false} className="flex min-w-0 items-center gap-2 font-medium hover:text-primary">
+    <Link href={`/earnings?month=${month}&agent=${r.userId}`} prefetch={false} className="flex min-h-11 min-w-0 items-center gap-2 font-medium hover:text-primary">
       <Avatar name={r.name} className="h-7 w-7 shrink-0 text-[11px]" />
       <span className="truncate">{r.name}</span>
       {!r.active && <Badge tone="muted">Inactive</Badge>}

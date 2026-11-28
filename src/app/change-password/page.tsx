@@ -25,7 +25,7 @@ export default async function ChangePasswordPage() {
         </p>
         <ChangePasswordForm currentLabel={forced ? "Temporary password" : "Current password"} />
         <div className="mt-6 flex items-center justify-between text-[13px]">
-          {forced ? <span /> : <Link href="/settings" className="text-fg-muted underline-offset-4 hover:text-fg hover:underline">Back to settings</Link>}
+          {forced ? <span /> : <Link href="/settings" className="inline-flex min-h-11 items-center text-fg-muted underline-offset-4 hover:text-fg hover:underline">Back to settings</Link>}
           <form action={logoutAction}>
             <Button type="submit" variant="ghost" size="sm">Sign out</Button>
           </form>

@@ -16,7 +16,8 @@ export async function loginAction(_prev: LoginState, form: FormData): Promise<Lo
   if (!parsed.success) return { error: "Enter your email and password" };
   const res = await verifyLogin(parsed.data.email, parsed.data.password);
   if ("error" in res) {
-    await audit(null, "login.failed", "user", undefined, { email: parsed.data.email.toLowerCase().slice(0, 120), throttled: /Too many/.test(res.error) });
+    // Only the first failure in a window and the moment a limit is reached are logged (no audit flood).
+    if (res.audit) await audit(null, "login.failed", "user", undefined, { email: parsed.data.email.toLowerCase().slice(0, 120), throttled: res.throttled });
     return { error: res.error };
   }
   if (res.twoStep) {
@@ -35,7 +36,7 @@ export async function verifyCodeAction(_prev: LoginState, form: FormData): Promi
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter the 6-digit code" };
   const res = await completeChallenge(parsed.data.code);
   if (!res.ok) {
-    if (res.userId) await audit(res.userId, "login.code_failed", "user", res.userId, { throttled: /Too many/.test(res.error) });
+    if (res.userId && res.audit) await audit(res.userId, "login.code_failed", "user", res.userId, { throttled: !!res.throttled });
     if (res.restart) redirect("/login?expired=1");
     return { error: res.error };
   }

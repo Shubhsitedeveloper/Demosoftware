@@ -28,6 +28,7 @@ const FIELDS: { key: ReportField; label: string; hint: string }[] = [
 type FieldKey = ReportField;
 type Choice = SaleStatus | "SKIP";
 
+const BY_LABEL = { reference: "Reference", phone: "Mobile", last4: "Last 4 digits + card (check)" } as const;
 const EARNING_FROM = { report: "from report", kept: "kept as is", restored: "amount before reversal", card: "card commission" } as const;
 
 export function ReportImport() {
@@ -149,14 +150,16 @@ export function ReportImport() {
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
           <details className="mt-4 rounded-xl border border-border bg-surface-2/40 px-4 py-3 text-sm">
-            <summary className="cursor-pointer font-medium">Which columns does the file need?</summary>
+            <summary className="-my-3 cursor-pointer py-3 font-medium">Which columns does the file need?</summary>
             <ul className="mt-3 space-y-1.5 text-fg-muted">
               <li><span className="font-medium text-fg">Status</span> (required): Approved, Rejected, Pending, KYC Incomplete and similar.</li>
               <li><span className="font-medium text-fg">Application ID / reference</span> or <span className="font-medium text-fg">customer mobile</span> (one is required) to find the sale.</li>
-              <li><span className="font-medium text-fg">Payout amount</span> (optional): "2000", "Rs. 2,000" and "₹2,000.00" all work. Empty keeps the amount already saved.</li>
+              <li><span className="font-medium text-fg">Payout amount</span> (optional): &quot;2000&quot;, &quot;Rs. 2,000&quot; and &quot;₹2,000.00&quot; all work. Empty keeps the amount already saved.</li>
               <li><span className="font-medium text-fg">Card name</span> and <span className="font-medium text-fg">date</span> (optional, date as DD/MM/YYYY).</li>
             </ul>
             <p className="mt-3 text-fg-muted">Column names do not have to match exactly. You confirm them in step 2, and nothing changes until you press Apply in step 3.</p>
+            {/* A file download from a route handler, not a page: a plain link is right here. */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a href="/sales/import/sample" className={buttonClass("outline", "sm", "mt-3")}>
               <Download className="h-3.5 w-3.5" aria-hidden /> Download sample file
             </a>
@@ -219,7 +222,7 @@ export function ReportImport() {
                 <ul className="mt-3 space-y-2">
                   {preview.unknownStatuses.map((u) => (
                     <li key={u.key} className="flex flex-wrap items-center justify-between gap-2">
-                      <label htmlFor={`st-${u.key}`} className="min-w-0 text-sm"><span className="font-medium break-words">"{u.text}"</span> <span className="text-fg-muted">· {plural(u.rows, "row")}</span></label>
+                      <label htmlFor={`st-${u.key}`} className="min-w-0 text-sm"><span className="font-medium break-words">&quot;{u.text}&quot;</span> <span className="text-fg-muted">· {plural(u.rows, "row")}</span></label>
                       <Select id={`st-${u.key}`} className="w-full sm:w-48" value={statusMap[u.key] ?? ""} onChange={(e) => setStatusMap({ ...statusMap, [u.key]: e.target.value as Choice })}>
                         <option value="" disabled>Choose…</option>
                         {SALE_STATUSES.map((st) => <option key={st} value={st}>{SALE_STATUS_LABEL[st]}</option>)}
@@ -273,7 +276,7 @@ export function ReportImport() {
                             {m.earning != null ? <>{formatINR(m.earning)} <span className="text-xs text-fg-muted">({m.earningFrom ? EARNING_FROM[m.earningFrom] : ""})</span></> : "—"}
                             {m.countsIn && m.countsIn !== thisMonth && <span className="block text-xs text-warning">Counts in {monthLabel(m.countsIn)}</span>}
                           </td>
-                          <td><Badge tone={m.by === "reference" ? "success" : "info"}>{m.by === "reference" ? "Reference" : "Mobile"}</Badge></td>
+                          <td><Badge tone={m.by === "reference" ? "success" : m.by === "phone" ? "info" : "warning"}>{BY_LABEL[m.by]}</Badge></td>
                         </tr>
                       ))}
                     </tbody>
@@ -351,11 +354,13 @@ export function ReportImport() {
           onCreated={(saleId) => {
             setCreated((c) => ({ ...c, [creating]: saleId }));
             setCreating(null);
+            // The new sale changes the totals and the matches: preview again so every figure is current.
+            runPreview(statusMap, allowCorrections);
           }}
         />
       )}
 
-      <Link href="/sales" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to sales</Link>
+      <Link href="/sales" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to sales</Link>
     </div>
   );
 }
@@ -413,27 +418,35 @@ function TotalsTable({ totals }: { totals: Preview["totals"] }) {
   );
 }
 
-/** Agent share this report takes back, per agent and month, shown as negative amounts. */
+/** Agent share this report takes back, per agent, against the same net balance as the payout sheet. */
 function ClawbackTable({ rows }: { rows: Preview["clawbacks"] }) {
   const recover = rows.reduce((n, r) => n + r.recover, 0);
   return (
     <div className="rounded-xl border border-danger/40 bg-danger-soft/40 p-4">
       <h3 className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-danger" aria-hidden /> Earnings taken back from agents</h3>
       <p className="mt-1 text-sm text-fg-muted">
-        Applying reverses or lowers approved sales. {recover > 0 ? <>Some of it was already paid: <span className="font-medium text-fg">{formatINR(recover)}</span> will show as overpaid on the payout sheet, to be recovered.</> : "None of it has been paid out yet."}
+        Applying reverses or lowers approved sales.{" "}
+        {recover > 0
+          ? <>Some of it was already paid: this report adds <span className="font-medium text-fg">{formatINR(recover)}</span> to what is overpaid on the payout sheet, to be recovered.</>
+          : "It comes out of money not paid yet, so nothing new has to be recovered."}
       </p>
       <div className="mt-3 overflow-x-auto rounded-xl border border-border bg-surface">
         <Table>
           <thead className="bg-surface-2">
-            <tr><th scope="col">Agent</th><th scope="col">Month</th><th scope="col" className="text-right">Earnings change</th><th scope="col" className="text-right">Paid for month</th><th scope="col" className="text-right">To recover</th></tr>
+            <tr><th scope="col">Agent</th><th scope="col">From</th><th scope="col" className="text-right">Earnings change</th><th scope="col" className="text-right">Balance now</th><th scope="col" className="text-right">New to recover</th></tr>
           </thead>
           <tbody className="tnum">
             {rows.map((r) => (
-              <tr key={`${r.agentId}-${r.month}`}>
+              <tr key={r.agentId}>
                 <td className="font-medium">{r.agent}</td>
-                <td className="text-fg-muted">{monthLabel(r.month)}</td>
-                <td className="text-right font-medium text-danger">−{formatINR(r.removed)}</td>
-                <td className="text-right text-fg-muted">{formatINR(r.paid)}</td>
+                <td className="text-fg-muted">{r.months.map(monthLabel).join(", ")}</td>
+                <td className="text-right font-medium whitespace-nowrap text-danger">
+                  −{formatINR(r.removed)}
+                  {r.added > 0 && <span className="block text-xs font-normal text-success">+{formatINR(r.added)} new approvals</span>}
+                </td>
+                <td className="text-right whitespace-nowrap text-fg-muted">
+                  {r.balance > 0 ? `${formatINR(r.balance)} owed` : r.balance < 0 ? <span className="text-danger">{formatINR(-r.balance)} overpaid</span> : "Settled"}
+                </td>
                 <td className={`text-right ${r.recover > 0 ? "font-medium text-danger" : "text-fg-muted"}`}>{r.recover > 0 ? `−${formatINR(r.recover)}` : "—"}</td>
               </tr>
             ))}

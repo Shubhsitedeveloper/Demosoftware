@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE_NAMES } from "@/lib/session-core";
+import { isSecureCookieEnv, sessionCookieName } from "@/lib/session-core";
 
 const PUBLIC = ["/login", "/_next", "/favicon", "/manifest", "/icon", "/api/health"];
 
@@ -12,6 +12,8 @@ const PUBLIC = ["/login", "/_next", "/favicon", "/manifest", "/icon", "/api/heal
 // sha256 of the tiny inline theme script in src/app/layout.tsx (update this if that script changes).
 const THEME_SCRIPT_HASH = "'sha256-Pi5sjuXquUWfdQfRCOw/PSYj/daitMiZM6ii4shWqRA='";
 const STRICT = process.env.CSP_STRICT !== "false";
+// Only the cookie name the server reads counts (with Secure cookies, an unprefixed one is ignored).
+const SESSION_COOKIE = sessionCookieName(isSecureCookieEnv(process.env));
 
 function strictCsp(nonce: string) {
   const dev = process.env.NODE_ENV !== "production";
@@ -50,7 +52,7 @@ function pass(req: NextRequest) {
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname.startsWith(p))) return pass(req);
-  if (!SESSION_COOKIE_NAMES.some((n) => req.cookies.has(n))) {
+  if (!req.cookies.get(SESSION_COOKIE)?.value) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const url = req.nextUrl.clone();
     url.pathname = "/login";

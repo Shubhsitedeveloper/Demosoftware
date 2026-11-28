@@ -4,6 +4,7 @@
  *   USER_EMAIL=you@agency.in DATABASE_URL=... npx tsx scripts/disable-two-step.ts
  */
 import { PrismaClient } from "@prisma/client";
+import { clearTwoStepWith } from "../src/lib/two-step-reset";
 
 const db = new PrismaClient();
 
@@ -16,12 +17,10 @@ async function main() {
     console.log("Two-step sign-in is already off for this user.");
     return;
   }
-  await db.$transaction([
-    db.user.update({ where: { id: user.id }, data: { totpSecretEnc: null, totpPendingEnc: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] } }),
-    db.loginChallenge.deleteMany({ where: { userId: user.id } }),
-    db.session.deleteMany({ where: { userId: user.id } }),
-    db.auditLog.create({ data: { userId: null, action: "user.two_step_off", entity: "user", entityId: user.id, meta: JSON.stringify({ email, by: "script" }), ip: "system" } }),
-  ]);
+  await clearTwoStepWith(db, user.id, {
+    signOut: true,
+    also: [db.auditLog.create({ data: { userId: null, action: "user.two_step_off", entity: "user", entityId: user.id, meta: JSON.stringify({ email, by: "script" }), ip: "system" } })],
+  });
   console.log(`Two-step sign-in turned off for ${email}. Set it up again from Settings after signing in.`);
 }
 

@@ -155,9 +155,10 @@ export async function teamDashboard(user: CurrentUser) {
 export type SetupStep = { key: string; title: string; detail: string; href: string; cta: string; done: boolean };
 
 /** First-run checklist for the admin. Returns null once everything is set up. */
-export async function adminSetup(): Promise<SetupStep[] | null> {
+export async function adminSetup(adminId: string): Promise<SetupStep[] | null> {
   const mk = monthKey();
-  const [cards, cardsNoLink, team, leads, targets] = await Promise.all([
+  const [me, cards, cardsNoLink, team, leads, targets] = await Promise.all([
+    db.user.findUnique({ where: { id: adminId }, select: { totpEnabledAt: true } }),
     db.product.count({ where: { active: true } }),
     db.product.count({ where: { active: true, OR: [{ defaultLink: null }, { defaultLink: "" }] } }),
     db.user.count({ where: { active: true, role: { in: ["AGENT", "TEAM_LEADER"] } } }),
@@ -165,6 +166,15 @@ export async function adminSetup(): Promise<SetupStep[] | null> {
     db.target.count({ where: { month: mk } }),
   ]);
   const steps: SetupStep[] = [
+    // First: an admin account sees full numbers and exports data, so a password alone is not enough.
+    {
+      key: "twostep",
+      title: "Turn on two-step sign-in",
+      detail: me?.totpEnabledAt ? "On for your account." : "Your account can see full phone numbers and export data. Protect it with a code from your phone.",
+      href: "/settings#two-step",
+      cta: "Set it up",
+      done: !!me?.totpEnabledAt,
+    },
     {
       key: "cards",
       title: "Add your cards and default GroMo links",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, useTransition } from "react";
+import { useId, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Check, Copy, CreditCard, ExternalLink, Link2, Pencil, Plus, Search, ShieldCheck, Sparkles, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -146,7 +146,7 @@ function EligibilityChecker({ cards, share }: { cards: CardItem[]; share: Share 
             )}
             {blocked.length > 0 && (
               <details className="rounded-xl border border-border px-4 py-2.5 text-sm">
-                <summary className="cursor-pointer text-fg-muted">Why these cards do not fit ({blocked.length})</summary>
+                <summary className="-my-2.5 cursor-pointer py-3 text-fg-muted">Why these cards do not fit ({blocked.length})</summary>
                 <ul className="mt-2 space-y-1.5">
                   {blocked.map((r) => (
                     <li key={r.card.id} className="flex items-start gap-2">
@@ -169,7 +169,9 @@ function ProductCard({ card: c, link, isAdmin, share, onEdit }: { card: CardItem
   const [url, setUrl] = useState(link ?? "");
   const [pending, start] = useTransition();
   const effective = link || c.defaultLink;
-  useEffect(() => setUrl(link ?? ""), [link]);
+  // A new saved link from the server replaces the box's text (adjusted during render, not in an effect).
+  const [seenLink, setSeenLink] = useState(link);
+  if (link !== seenLink) { setSeenLink(link); setUrl(link ?? ""); }
 
   const save = () =>
     start(async () => {
@@ -219,7 +221,7 @@ function ProductCard({ card: c, link, isAdmin, share, onEdit }: { card: CardItem
             </>
           ) : (
             <>
-              <span className="text-success">You earn per approval<span className="tnum block text-xs text-fg-muted">{share}% of GroMo's {formatINR(c.commission)}</span></span>
+              <span className="text-success">You earn per approval<span className="tnum block text-xs text-fg-muted">{share}% of GroMo&apos;s {formatINR(c.commission)}</span></span>
               <span className="tnum text-base font-semibold text-success">{formatINR(computeAgentPayout(c.commission, share))}</span>
             </>
           )}

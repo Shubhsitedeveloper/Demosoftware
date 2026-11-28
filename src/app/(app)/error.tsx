@@ -13,6 +13,8 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
       <p className="mt-1.5 text-sm text-fg-muted">Your data is safe. Try again, and if it keeps happening share this code with your admin{error.digest ? `: ${error.digest}` : "."}</p>
       <div className="mt-5 flex gap-2">
         <Button onClick={reset}>Try again</Button>
+        {/* A full page load on purpose: it recovers even when the client router itself is what failed. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a href="/dashboard" className="inline-flex h-11 items-center rounded-xl border border-border-strong px-4 text-sm font-medium md:h-10">Go to dashboard</a>
       </div>
     </div>

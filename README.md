@@ -51,7 +51,7 @@ You need Node 20+ and a PostgreSQL database (local Postgres, or a free Neon data
 ```bash
 npm install
 cp .env.example .env      # set DATABASE_URL, DATABASE_URL_UNPOOLED, ENCRYPTION_KEY and HASH_KEY (commands are in the file)
-npm run setup             # creates the tables and loads demo data
+npm run setup             # applies the migrations and loads demo data (wipes that database)
 npm run dev               # open http://localhost:3000
 ```
 
@@ -74,21 +74,39 @@ To enable AI, create a Google Gemini API key at https://aistudio.google.com/apik
 | `TRUST_PROXY` | no | Set `"true"` only behind your own reverse proxy that sets `X-Real-IP`. Vercel is detected automatically. Otherwise forwarded IP headers are ignored because clients can fake them |
 | `COOKIE_SECURE` | no | Cookies are Secure in production by default. Set `"false"` only for plain-http testing |
 | `CSP_STRICT` | no | `"false"` turns off the nonce-based script policy (on by default) |
+| `DEMO_SEED` | no | `"1"`: a production build fills an **empty** database with demo data |
+| `DB_BASELINE_PUSH` | no | `"1"` for one deploy only: lets a `db push` database pick up additive schema changes before it is moved to migrations (see below) |
+| `TEST_DATABASE_URL` | no | Database for `npm run test:db` (a throwaway schema inside it is used); defaults to `DATABASE_URL` |
 
 ## Deploy on Vercel with Neon
 
 1. In Vercel, import this GitHub repository as a new project.
 2. Storage → add a **Neon** Postgres database and connect it to the project (this sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`).
 3. Project → Settings → Environment Variables: add `ENCRYPTION_KEY` and `HASH_KEY` (generate each with `openssl rand -base64 32`), and `GEMINI_API_KEY` if you want AI.
-4. Deploy. The `vercel-build` script runs `prisma generate`, creates or updates the tables with `prisma db push` (production deployments only; previews never touch the schema), then builds.
+4. Deploy. The `vercel-build` script runs `prisma generate`, applies the committed migrations with `prisma migrate deploy` (production deployments only; previews never touch the schema), then builds. See "Database migrations" below.
 5. Create your first admin against the production database (never the demo seed, which wipes all data and refuses to run on a database that already has users):
    `ADMIN_EMAIL=you@agency.in ADMIN_PASSWORD='a-long-password-1' ADMIN_NAME='Your Name' DATABASE_URL=... npm run create-admin`
 
-Any Node host works the same way: set the variables, run `npx prisma db push`, then `npm run build && npm start` behind HTTPS.
+Any Node host works the same way: set the variables, run `npm run db:deploy`, then `npm run build && npm start` behind HTTPS.
 
 **Health check**: `GET /api/health` returns `200 {"ok":true}` when the app can reach the database (503 otherwise). It needs no sign-in and exposes no data, so point your uptime monitor at it.
 
-**Schema changes**: `prisma db push` keeps things simple while the app is young. Once real data is in, switch to `prisma migrate` so every change is reviewed and repeatable.
+## Database migrations
+
+The schema lives in `prisma/schema.prisma` and every change to it ships as a reviewed SQL migration in `prisma/migrations` (`0_init` is the baseline). `scripts/db-sync.mjs` (`npm run db:deploy`, also run by `vercel-build` and `npm run setup`) applies them:
+
+- **Empty database, or one already using migrations**: `prisma migrate deploy` applies whatever is new.
+- **Database created earlier with `prisma db push`** (tables but no `_prisma_migrations` table, e.g. the first demo): the live schema is compared with `prisma/schema.prisma` (`prisma migrate diff --exit-code`). If they match exactly, the existing migrations are marked as already applied (`prisma migrate resolve --applied 0_init`) and deploy continues. If they differ, the build **stops and changes nothing**, and prints the SQL difference. When that difference only adds things (for example a new index), redeploy once with `DB_BASELINE_PUSH=1`: it runs `prisma db push` first, which refuses anything that would lose data, then baselines. Remove the variable afterwards.
+- **Preview deployments** never touch the database. `DEMO_SEED="1"` still fills only an empty database with sample data.
+
+To change the schema: edit `prisma/schema.prisma`, run `npm run db:migrate -- --name what_changed` against your local database (this writes the new migration folder), and commit both. CI fails if the schema and the migrations disagree. Keep changes additive on a database with data: a new unique constraint must first be checked against existing rows. `npm run db:push` is only for throwaway local experiments.
+
+## Tests
+
+- `npm test`: unit tests for the pure logic (no database).
+- `npm run test:db`: the real server functions against PostgreSQL: create sale from a report row (including parallel double submits), report import, payouts with carried balances, two-step codes under parallel requests, the forced password change, and lead access for agent, team leader and admin. It uses `TEST_DATABASE_URL` (else `DATABASE_URL`) but only inside a new schema `test_<random>`: the migrations are applied there and the schema is dropped at the end, so the rest of the database is never read or changed. Only `next/headers`, `next/cache` and `next/navigation` are replaced with a fake request.
+
+CI (`.github/workflows/ci.yml`) runs the type check, unit tests and ESLint, and in a second job with a PostgreSQL service checks that migrations match the schema, runs the deploy script on a fresh database and runs `npm run test:db`.
 
 ## GroMo integration note
 

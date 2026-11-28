@@ -55,7 +55,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
 }
 
 function Setup({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
-  const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
+  const [setup, setSetup] = useState<{ secret: string; uri: string; qr: { size: number; path: string } } | null>(null);
   const [code, setCode] = useState("");
   const [pending, start] = useTransition();
 
@@ -92,14 +92,26 @@ function Setup({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
       })}
     >
       <ol className="list-decimal space-y-4 pl-5 text-sm">
-        <li className="space-y-2">
-          <p>In an authenticator app (Google Authenticator, Microsoft Authenticator or similar), choose <b>Enter a setup key</b> and type this key. Choose <b>Time based</b> if the app asks.</p>
+        <li className="space-y-3">
+          <p>Open an authenticator app (Google Authenticator, Microsoft Authenticator or similar) on your phone, tap <b>Add</b> and <b>Scan a QR code</b>, then point the camera at this code.</p>
+          <svg
+            role="img"
+            aria-label="QR code for the authenticator app"
+            viewBox={`0 0 ${setup.qr.size} ${setup.qr.size}`}
+            shapeRendering="crispEdges"
+            className="h-48 w-48 rounded-lg border border-border"
+          >
+            {/* Always dark on white, also in dark mode: phone cameras read it best that way. */}
+            <rect width={setup.qr.size} height={setup.qr.size} fill="#fff" />
+            <path d={setup.qr.path} fill="#000" />
+          </svg>
+          <p className="text-fg-muted">Can&apos;t scan it? Choose <b>Enter a setup key</b> in the app and type this key. Choose <b>Time based</b> if the app asks.</p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="rounded-lg bg-surface-2 px-3 py-2 font-mono text-[15px] tracking-wider break-all select-all">{grouped}</code>
             <CopyButton text={setup.secret} what="Setup key" />
           </div>
           <details className="text-fg-muted">
-            <summary className="cursor-pointer text-[13px]">Or use a setup link</summary>
+            <summary className="cursor-pointer py-3 text-[13px]">Or use a setup link</summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs break-all select-all">{setup.uri}</code>
               <CopyButton text={setup.uri} what="Setup link" />

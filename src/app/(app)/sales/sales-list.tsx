@@ -112,7 +112,7 @@ export function SalesList({ rows, viewer }: { rows: SaleRowView[]; viewer: Viewe
             {rows.map((s) => (
               <tr key={s.id}>
                 <td>
-                  <Link href={`/leads/${s.leadId}`} prefetch={false} className="font-medium text-fg hover:text-primary">{s.leadName}</Link>
+                  <Link href={`/leads/${s.leadId}`} prefetch={false} className="inline-flex min-h-11 items-center font-medium text-fg hover:text-primary">{s.leadName}</Link>
                   <p className="text-xs text-fg-muted">
                     {s.city ?? "—"}
                     {s.reference && <> · Ref <span className="font-mono">{s.reference}</span></>}
@@ -151,13 +151,14 @@ export function SalesList({ rows, viewer }: { rows: SaleRowView[]; viewer: Viewe
           <li key={s.id} className="space-y-3 p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <Link href={`/leads/${s.leadId}`} prefetch={false} className="font-medium text-fg">{s.leadName}</Link>
+                <Link href={`/leads/${s.leadId}`} prefetch={false} className="inline-flex min-h-11 items-center font-medium text-fg">{s.leadName}</Link>
                 <p className="truncate text-xs text-fg-muted">{s.bank} {s.card}</p>
                 <p className="truncate text-xs text-fg-muted">
                   Sent {formatDate(s.sentAt)}
                   {manager && <> · {s.agent}</>}
-                  {s.reference && <> · Ref <span className="font-mono">{s.reference}</span></>}
                 </p>
+                {/* Its own line, wrapping: the reference is what people compare with the GroMo app. */}
+                {s.reference && <p className="text-xs break-all text-fg-muted">Ref <span className="font-mono">{s.reference}</span></p>}
               </div>
               <Badge tone={SALE_STATUS_TONE[s.status]} dot>{SALE_STATUS_LABEL[s.status]}</Badge>
             </div>

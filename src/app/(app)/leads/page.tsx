@@ -48,6 +48,8 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     manage ? assignableUsers(user) : Promise.resolve([]),
   ]);
 
+  // Server Component: renders once per request, so reading the clock here is safe.
+  // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   // One unreadable number (e.g. after a key change) must never take the whole list down.
   const safePhone = (l: { phoneEnc: string; phoneLast4: string }) => {

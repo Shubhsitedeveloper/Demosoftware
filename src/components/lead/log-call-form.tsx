@@ -56,6 +56,17 @@ export function LogCallForm({
   const [saving, setSaving] = useState(false);
   const busy = useRef(false); // blocks a second save before React re-renders (double tap, Ctrl+Enter twice)
   const suggestionRef = useRef<HTMLDivElement>(null);
+  const saveBarRef = useRef<HTMLDivElement>(null);
+  // The save bar is sticky on phones. Publish its height so the page's scroll-padding (globals.css) keeps a
+  // focused chip or field above it instead of underneath it (WCAG 2.4.11).
+  useEffect(() => {
+    const bar = saveBarRef.current;
+    if (!bar || typeof ResizeObserver === "undefined") return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => root.style.setProperty("--save-bar-h", `${Math.ceil(bar.getBoundingClientRect().height)}px`));
+    ro.observe(bar);
+    return () => { ro.disconnect(); root.style.removeProperty("--save-bar-h"); };
+  }, []);
   const presets = useMemo(() => followUpPresets(), []);
   // Link Sent / Applied / Approved / Rejected follow the application, so they cannot be picked here.
   const derived = !isManualLeadStatus(status);
@@ -70,10 +81,13 @@ export function LogCallForm({
     }
   }
 
-  // Reset when the lead changes (calling mode)
-  useEffect(() => {
+  // Reset when the lead changes (calling mode). Adjusted during render so the old lead's answers never paint.
+  const formKey = `${leadId}|${status}`;
+  const [seenKey, setSeenKey] = useState(formKey);
+  if (formKey !== seenKey) {
+    setSeenKey(formKey);
     setOutcome(null); setNote(""); setNewStatus(status); setFollowUp(null); setCustom(false); setSuggestion(null); setProfile(undefined);
-  }, [leadId, status]);
+  }
 
   useEffect(() => {
     if (!shortcuts) return;
@@ -256,7 +270,7 @@ export function LogCallForm({
       </div>
 
       {/* On phones the save bar stays in reach above the bottom navigation. */}
-      <div className={cn(
+      <div ref={saveBarRef} className={cn(
         "sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 -mx-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-surface p-2 shadow-pop",
         "lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none",
         secondary ? "justify-between" : "justify-end",

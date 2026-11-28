@@ -33,7 +33,7 @@ export async function changePasswordAction(form: FormData) {
     try {
       await changeOwnPassword(me.id, input);
     } catch (e) {
-      if (e instanceof PasswordError) await audit(me.id, "user.password_change_failed", "user", me.id);
+      if (e instanceof PasswordError && e.audit) await audit(me.id, "user.password_change_failed", "user", me.id);
       throw e;
     }
     await audit(me.id, "user.password_change", "user", me.id);
@@ -66,10 +66,10 @@ export async function confirmTwoStepAction(code: string) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     const codes = await confirmSetup(me.id, codeSchema.parse(code));
-    await audit(me.id, "user.two_step_on", "user", me.id);
+    await audit(me.id, "user.two_step_on", "user", me.id, { otherSessionsSignedOut: true });
     revalidatePath("/settings");
     return codes;
-  }, "Two-step sign-in is on");
+  }, "Two-step sign-in is on. You are signed out on other devices.");
 }
 
 export async function newRecoveryCodesAction(code: string) {

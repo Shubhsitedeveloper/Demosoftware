@@ -3,9 +3,12 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { blindIndex, decrypt, encrypt, randomToken, sha256 } from "./crypto";
-import { secureCookie } from "./auth";
-import { challengeCookieName, HOST_CHALLENGE_COOKIE, LEGACY_CHALLENGE_COOKIE, safeNextPath } from "./session-core";
-import { throttleCheck, throttleClear, throttleFail, throttleHit } from "./throttle";
+import { currentSessionHash, secureCookie } from "./auth";
+import { failureAudit, minutesText } from "./attempts";
+import { challengeCookieName, HOST_CHALLENGE_COOKIE, LEGACY_CHALLENGE_COOKIE, readChallengeToken as readToken, safeNextPath } from "./session-core";
+import { throttleClear, throttleTake } from "./throttle";
+import { clearTwoStepWith } from "./two-step-reset";
+import { qrPath } from "./qr";
 import {
   base32Decode,
   consumeRecoveryCode,
@@ -25,21 +28,17 @@ import {
 
 const CHALLENGE_MINUTES = 5;
 const MAX_TRIES_PER_CHALLENGE = 5;
-const MAX_TRIES_PER_USER = 10; // wrong codes per account in 15 minutes, across challenges
+const MAX_TRIES_PER_USER = 10; // codes per account in 15 minutes, across challenges
+const MAX_MANAGE_TRIES = 5; // wrong passwords or codes on the Settings and Team screens
 const WINDOW_MS = 15 * 60_000;
 const ISSUER = "GroMo CRM";
 
 const recoveryHash = (normalized: string) => blindIndex(`recovery:${normalized}`);
 const secretOf = (enc: string) => base32Decode(decrypt(enc));
 
-function minutesText(seconds: number) {
-  const mins = Math.max(1, Math.ceil(seconds / 60));
-  return `${mins} ${mins === 1 ? "minute" : "minutes"}`;
-}
-
 async function readChallengeToken() {
   const jar = await cookies();
-  return jar.get(HOST_CHALLENGE_COOKIE)?.value ?? jar.get(LEGACY_CHALLENGE_COOKIE)?.value;
+  return readToken((n) => jar.get(n)?.value, secureCookie());
 }
 
 async function clearChallengeCookie() {
@@ -74,27 +73,47 @@ export async function cancelChallenge() {
 
 export type ChallengeResult =
   | { ok: true; userId: string; next: string | null; usedRecoveryCode: boolean; recoveryCodesLeft: number }
-  | { ok: false; error: string; restart?: boolean; userId?: string };
+  | { ok: false; error: string; restart?: boolean; userId?: string; audit?: boolean; throttled?: boolean };
 
-/** Accepts a fresh 6-digit code (each code works once) or an unused recovery code. */
+/**
+ * Counts one code attempt on a challenge in a single statement: only requests that find
+ * attempts < 5 get through, however many arrive at once. False when none are left (or it expired).
+ */
+export async function takeChallengeAttempt(challengeId: string): Promise<boolean> {
+  const res = await db.loginChallenge.updateMany({
+    where: { id: challengeId, attempts: { lt: MAX_TRIES_PER_CHALLENGE }, expiresAt: { gt: new Date() } },
+    data: { attempts: { increment: 1 } },
+  });
+  return res.count === 1;
+}
+
+/**
+ * Accepts a fresh 6-digit code (each code works once) or an unused recovery code.
+ * Both limits are taken atomically before the code is checked, so parallel requests
+ * get at most 5 guesses per challenge and 10 per account in 15 minutes.
+ */
 export async function completeChallenge(code: string): Promise<ChallengeResult> {
   const pending = await pendingChallenge();
+  const timedOut = { ok: false as const, restart: true, error: "Your sign-in timed out. Enter your email and password again." };
   if (!pending) {
     await clearChallengeCookie();
-    return { ok: false, restart: true, error: "Your sign-in timed out. Enter your email and password again." };
+    return timedOut;
+  }
+  if (!(await takeChallengeAttempt(pending.id))) {
+    await clearChallengeCookie();
+    return { ...timedOut, error: "Too many wrong codes for this sign-in. Enter your email and password again." };
   }
   const tKey = `totp:${pending.userId}`;
-  const gate = await throttleCheck(tKey, MAX_TRIES_PER_USER);
-  if (!gate.ok) return { ok: false, userId: pending.userId, error: `Too many wrong codes. Try again in ${minutesText(gate.retryAfter)}.` };
+  const gate = await throttleTake(tKey, MAX_TRIES_PER_USER, WINDOW_MS);
+  const counted = failureAudit([{ count: gate.count, limit: MAX_TRIES_PER_USER }]);
+  if (!gate.ok) {
+    return { ok: false, userId: pending.userId, audit: counted.log, throttled: true, error: `Too many wrong codes. Try again in ${minutesText(gate.retryAfter)}.` };
+  }
 
   const user = await db.user.findUniqueOrThrow({ where: { id: pending.userId } });
   const accepted = await acceptCode(user, code);
   if (!accepted) {
-    await Promise.all([
-      db.loginChallenge.update({ where: { id: pending.id }, data: { attempts: { increment: 1 } } }),
-      throttleHit(tKey, WINDOW_MS),
-    ]);
-    return { ok: false, userId: pending.userId, error: "That code is not right. Check that the time on your phone is correct and try again." };
+    return { ok: false, userId: pending.userId, audit: counted.log, throttled: false, error: "That code is not right. Check that the time on your phone is correct and try again." };
   }
   await Promise.all([
     db.loginChallenge.deleteMany({ where: { id: pending.id } }),
@@ -138,61 +157,72 @@ export async function twoStepStatus(userId: string) {
   return { enabled: !!u.totpEnabledAt, enabledAt: u.totpEnabledAt, recoveryCodesLeft: u.recoveryCodes.length };
 }
 
+export type TwoStepSetup = {
+  secret: string;
+  uri: string;
+  /** QR code of `uri` as one SVG path (drawn on a `size` x `size` grid, quiet zone included). */
+  qr: { size: number; path: string };
+};
+
 /** Step 1: a new secret, kept aside (encrypted) until the user proves their app shows the right code. */
-export async function beginSetup(userId: string): Promise<{ secret: string; uri: string }> {
+export async function beginSetup(userId: string): Promise<TwoStepSetup> {
   const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, totpEnabledAt: true } });
   if (u.totpEnabledAt) throw new Error("Two-step sign-in is already on");
   const secret = generateTotpSecret();
   await db.user.update({ where: { id: userId }, data: { totpPendingEnc: encrypt(secret) } });
-  return { secret, uri: otpauthUri(ISSUER, u.email, secret) };
+  const uri = otpauthUri(ISSUER, u.email, secret);
+  return { secret, uri, qr: qrPath(uri) };
 }
 
-async function guard(key: string) {
-  const gate = await throttleCheck(key, 5);
-  if (!gate.ok) throw new Error(`Too many wrong codes. Try again in ${minutesText(gate.retryAfter)}.`);
+/** Takes one attempt atomically (before anything is checked) and refuses when over the limit. */
+async function takeAttempt(key: string) {
+  const gate = await throttleTake(key, MAX_MANAGE_TRIES, WINDOW_MS);
+  if (!gate.ok) throw new Error(`Too many wrong attempts. Try again in ${minutesText(gate.retryAfter)}.`);
 }
 
-/** Step 2: the code from the app turns it on. Returns the recovery codes, shown once. */
+/**
+ * Step 2: the code from the app turns it on. Returns the recovery codes, shown once.
+ * Every other session is signed out, so a session opened before (perhaps with a stolen
+ * password) does not stay in without a code.
+ */
 export async function confirmSetup(userId: string, code: string): Promise<string[]> {
   const key = `totpsetup:${userId}`;
-  await guard(key);
+  await takeAttempt(key);
   const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { totpPendingEnc: true, totpEnabledAt: true } });
   if (u.totpEnabledAt) throw new Error("Two-step sign-in is already on");
   if (!u.totpPendingEnc) throw new Error("Start the setup again");
   const step = verifyTotp(secretOf(u.totpPendingEnc), code, Date.now());
-  if (step === null) {
-    await throttleFail(key, WINDOW_MS);
-    throw new Error("That code is not right. Check that you added the key correctly and that the time on your phone is correct.");
-  }
+  if (step === null) throw new Error("That code is not right. Check that you added the key correctly and that the time on your phone is correct.");
   await throttleClear(key);
   const codes = generateRecoveryCodes();
-  await db.user.update({
-    where: { id: userId },
-    data: {
-      totpSecretEnc: u.totpPendingEnc,
-      totpPendingEnc: null,
-      totpEnabledAt: new Date(),
-      totpLastStep: step,
-      recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))),
-    },
-  });
+  const keep = await currentSessionHash();
+  await db.$transaction([
+    db.user.update({
+      where: { id: userId },
+      data: {
+        totpSecretEnc: u.totpPendingEnc,
+        totpPendingEnc: null,
+        totpEnabledAt: new Date(),
+        totpLastStep: step,
+        recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))),
+      },
+    }),
+    db.session.deleteMany({ where: { userId, NOT: { tokenHash: keep } } }),
+    db.loginChallenge.deleteMany({ where: { userId } }),
+  ]);
   return codes;
 }
 
-async function requireValidCode(userId: string, code: string, key: string) {
-  await guard(key);
-  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, totpSecretEnc: true, totpLastStep: true, recoveryCodes: true } });
-  if (!u.totpSecretEnc) throw new Error("Two-step sign-in is not on");
-  if (!(await acceptCode(u, code))) {
-    await throttleFail(key, WINDOW_MS);
-    throw new Error("That code is not right");
-  }
-  await throttleClear(key);
-}
+const twoStepSelect = { id: true, passwordHash: true, totpSecretEnc: true, totpLastStep: true, recoveryCodes: true } as const;
 
 /** New recovery codes replace all old ones. Needs a current code from the app (or a recovery code). */
 export async function regenerateRecoveryCodes(userId: string, code: string): Promise<string[]> {
-  await requireValidCode(userId, code, `totpmanage:${userId}`);
+  const key = `totpmanage:${userId}`;
+  await takeAttempt(key);
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: twoStepSelect });
+  if (!u.totpSecretEnc) throw new Error("Two-step sign-in is not on");
+  if (!(await acceptCode(u, code))) throw new Error("That code is not right");
+  await throttleClear(key);
   const codes = generateRecoveryCodes();
   await db.user.update({ where: { id: userId }, data: { recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))) } });
   return codes;
@@ -201,20 +231,36 @@ export async function regenerateRecoveryCodes(userId: string, code: string): Pro
 /** Turning it off needs both the password and a code, so a stolen session alone cannot do it. */
 export async function disableTwoStep(userId: string, password: string, code: string): Promise<void> {
   const key = `totpmanage:${userId}`;
-  await guard(key);
-  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
-  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) {
-    await throttleFail(key, WINDOW_MS);
-    throw new Error("Password is incorrect");
-  }
-  await requireValidCode(userId, code, key);
+  await takeAttempt(key);
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: twoStepSelect });
+  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) throw new Error("Password is incorrect");
+  if (!u.totpSecretEnc) throw new Error("Two-step sign-in is not on");
+  if (!(await acceptCode(u, code))) throw new Error("That code is not right");
+  await throttleClear(key);
   await clearTwoStep(userId);
 }
 
-/** Removes two-step sign-in (also used by an admin for a colleague who lost their phone and codes). */
-export async function clearTwoStep(userId: string): Promise<void> {
-  await db.$transaction([
-    db.user.update({ where: { id: userId }, data: { totpSecretEnc: null, totpPendingEnc: null, totpEnabledAt: null, totpLastStep: null, recoveryCodes: [] } }),
-    db.loginChallenge.deleteMany({ where: { userId } }),
-  ]);
+/**
+ * "Confirm it's you" before changing sign-in details (password, two-step, email) of an account:
+ * the signed-in user's own password, plus a code from their app when they use two-step sign-in.
+ * A stolen or unattended session alone is then not enough.
+ */
+export async function confirmIdentity(userId: string, input: { password: string; code?: string }): Promise<void> {
+  if (!input.password) throw new Error("Enter your own password to confirm it's you");
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: twoStepSelect });
+  const code = (input.code ?? "").trim();
+  if (u.totpSecretEnc && !code) throw new Error("Enter the code from your authenticator app to confirm it's you");
+  const key = `reauth:${userId}`;
+  await takeAttempt(key);
+  if (!(await bcrypt.compare(input.password, u.passwordHash).catch(() => false))) throw new Error("Your password is incorrect");
+  if (u.totpSecretEnc && !(await acceptCode(u, code))) throw new Error("That code is not right");
+  await throttleClear(key);
+}
+
+/**
+ * Removes two-step sign-in (also used by an admin for a colleague who lost their phone and
+ * codes, with `signOut`). Shared with scripts/disable-two-step.ts.
+ */
+export async function clearTwoStep(userId: string, opts: { signOut?: boolean } = {}): Promise<void> {
+  await clearTwoStepWith(db, userId, opts);
 }

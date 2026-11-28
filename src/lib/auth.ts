@@ -6,7 +6,8 @@ import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { clientInfo } from "./request";
-import { throttleCheck, throttleClear, throttleFail, throttleCleanup, throttleHit, throttleSlot } from "./throttle";
+import { throttleClear, throttleCleanup, throttleRelease, throttleSlot, throttleTake } from "./throttle";
+import { failureAudit, minutesText } from "./attempts";
 import { isSecureCookieEnv, LEGACY_SESSION_COOKIE, readSessionToken, SESSION_COOKIE_NAMES, sessionCookieName } from "./session-core";
 import type { Role } from "./constants";
 
@@ -14,10 +15,13 @@ const SESSION_DAYS = 7;
 const IDLE_HOURS = 72; // signed out after 3 days without use
 const TOUCH_MINUTES = 10;
 const WINDOW_MS = 15 * 60_000;
-const MAX_PER_EMAIL_IP = 5; // wrong passwords from one device for one account
-const MAX_PER_IP = 40; // wrong passwords from one device across all accounts
-const SLOW_AFTER = 5; // wrong passwords for one account from anywhere: after this every attempt is delayed, never blocked
-const SLOW_MS = 3000;
+// Past any of these limits sign-in is slowed down, never blocked: a colleague on the same
+// office Wi-Fi (one IP) still gets in with the right password, at worst after a short wait.
+const MAX_PER_EMAIL_IP = 5; // tries from one device for one account
+const MAX_PER_IP = 40; // tries from one device across all accounts
+const SLOW_AFTER = 5; // tries for one account from anywhere
+const SLOW_MS = 3000; // when slowed: one password check per account every 3 seconds
+const MAX_PW_CHANGE = 5;
 
 export const secureCookie = () => isSecureCookieEnv(process.env);
 
@@ -137,47 +141,51 @@ export type LoginResult = { ok: true } | { ok: false; error: string };
 
 const GENERIC = "Incorrect email or password";
 
-/** Checks email and password. `twoStep` means the user must still enter a code before a session is created. */
-export async function verifyLogin(emailRaw: string, password: string): Promise<{ userId: string; twoStep: boolean } | { error: string }> {
+export type LoginFailure = { error: string; /** write this failure to the audit log */ audit: boolean; throttled: boolean };
+
+/**
+ * Checks email and password. `twoStep` means the user must still enter a code before a session is created.
+ * Every attempt is counted atomically *before* the password is checked, so a burst of parallel
+ * requests cannot slip past the limits; a correct password gives the attempt back.
+ */
+export async function verifyLogin(emailRaw: string, password: string): Promise<{ userId: string; twoStep: boolean } | LoginFailure> {
   const email = emailRaw.toLowerCase().trim();
   const { ip } = await clientInfo();
-  // Hard blocks apply only to a known device (IP). Without a trustworthy IP we slow guesses down
-  // instead, so nobody can lock a colleague (or the owner) out by typing wrong passwords.
+  // Device limits apply only with a trustworthy IP; the per-account limit applies always.
   const knownIp = ip !== "direct" && ip !== "unknown";
   const kDevice = `login:${email}:${ip}`;
   const kIp = `loginip:${ip}`;
   const kEmail = `login:${email}`;
-  const [a, perIp, b] = await Promise.all([
-    knownIp ? throttleCheck(kDevice, MAX_PER_EMAIL_IP) : Promise.resolve({ ok: true, retryAfter: 0 }),
-    knownIp ? throttleCheck(kIp, MAX_PER_IP) : Promise.resolve({ ok: true, retryAfter: 0 }),
-    throttleCheck(kEmail, SLOW_AFTER),
+  const [perEmail, perDevice, perIp] = await Promise.all([
+    throttleTake(kEmail, SLOW_AFTER, WINDOW_MS),
+    knownIp ? throttleTake(kDevice, MAX_PER_EMAIL_IP, WINDOW_MS) : Promise.resolve(null),
+    knownIp ? throttleTake(kIp, MAX_PER_IP, WINDOW_MS) : Promise.resolve(null),
   ]);
-  if (!a.ok || !perIp.ok) {
-    const mins = Math.max(1, Math.ceil(Math.max(a.retryAfter, perIp.retryAfter) / 60));
-    // Same wording whether or not the account exists.
-    return { error: `Too many wrong attempts. Try again in ${mins} ${mins === 1 ? "minute" : "minutes"}.` };
-  }
-  // Account under attack: from here only one guess every few seconds is checked at all, however many
-  // requests arrive at once. The real owner is never locked out, at worst asked to try again.
-  if (!b.ok) {
-    if (!(await throttleSlot(`loginslot:${email}`, SLOW_MS))) return { error: "Too many sign-in attempts for this account right now. Wait a few seconds and try again." };
+  const counted = failureAudit([
+    { count: perEmail.count, limit: SLOW_AFTER },
+    perDevice && { count: perDevice.count, limit: MAX_PER_EMAIL_IP },
+    perIp && { count: perIp.count, limit: MAX_PER_IP },
+  ]);
+  // Over a limit: from here only one guess every few seconds is checked for this account, however
+  // many requests arrive at once. Nobody is locked out, so wrong guesses from a shared office IP
+  // cannot block a colleague who types the right password.
+  if (counted.throttled) {
+    if (!(await throttleSlot(`loginslot:${email}`, SLOW_MS))) {
+      return { error: "Too many sign-in attempts for this account right now. Wait a few seconds and try again.", audit: counted.log, throttled: true };
+    }
     await new Promise((r) => setTimeout(r, 1000));
   }
   const user = await db.user.findUnique({ where: { email } });
   // Always run bcrypt so timing does not reveal whether the account exists.
   const hash = user?.passwordHash ?? "$2b$12$C6UzMDM.H6dfI/f/IKcEeO5Yv1YxhQbZb4GJcWnVZQH0R1P0Qx3zS";
   const ok = await bcrypt.compare(password, hash).catch(() => false);
-  if (!user || !ok || !user.active) {
-    await Promise.all([
-      throttleHit(kEmail, WINDOW_MS),
-      ...(knownIp ? [throttleHit(kDevice, WINDOW_MS), throttleHit(kIp, WINDOW_MS)] : []),
-    ]);
-    return { error: GENERIC };
-  }
+  if (!user || !ok || !user.active) return { error: GENERIC, audit: counted.log, throttled: counted.throttled };
   const twoStep = !!user.totpSecretEnc;
   await Promise.all([
     throttleClear(kDevice),
     throttleClear(kEmail),
+    // The office IP is shared: a correct password gives back its attempt instead of wiping everyone's count.
+    knownIp ? throttleRelease(kIp) : Promise.resolve(),
     // With two-step sign-in the login is complete only once the code is accepted.
     twoStep ? Promise.resolve() : db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
   ]);
@@ -189,12 +197,14 @@ export async function verifyLogin(emailRaw: string, password: string): Promise<{
  * strength rule applies, and every other session is signed out. Clears a required change.
  */
 export async function changeOwnPassword(userId: string, input: { current: string; next: string; confirm: string }): Promise<void> {
+  if (!input.current || !input.next || !input.confirm) throw new Error("Fill in all three fields");
   const tKey = `pwchange:${userId}`;
-  if (!(await throttleCheck(tKey, 5)).ok) throw new Error("Too many wrong attempts. Try again in a few minutes.");
+  // Counted before the check (atomically), so parallel requests cannot get extra guesses.
+  const gate = await throttleTake(tKey, MAX_PW_CHANGE, WINDOW_MS);
+  if (!gate.ok) throw new Error(`Too many wrong attempts. Try again in ${minutesText(gate.retryAfter)}.`);
   const user = await db.user.findUnique({ where: { id: userId } });
   if (!user || !(await bcrypt.compare(input.current, user.passwordHash).catch(() => false))) {
-    await throttleFail(tKey, WINDOW_MS);
-    throw new PasswordError("Current password is incorrect");
+    throw new PasswordError("Current password is incorrect", gate.count === 1 || gate.count === MAX_PW_CHANGE);
   }
   await throttleClear(tKey);
   if (input.next !== input.confirm) throw new Error("The new password and its confirmation do not match");
@@ -211,5 +221,9 @@ export async function changeOwnPassword(userId: string, input: { current: string
   ]);
 }
 
-/** A wrong current password (the caller audits it). */
-export class PasswordError extends Error {}
+/** A wrong current password. The caller audits it when `audit` is set (first and last allowed try only). */
+export class PasswordError extends Error {
+  constructor(message: string, readonly audit = true) {
+    super(message);
+  }
+}

@@ -4,6 +4,7 @@ import {
   HOST_SESSION_COOKIE,
   isSecureCookieEnv,
   LEGACY_SESSION_COOKIE,
+  readChallengeToken,
   readSessionToken,
   safeNextPath,
   sessionCookieName,
@@ -24,11 +25,19 @@ describe("session cookie", () => {
     expect(challengeCookieName(false)).toBe("gcrm_2fa");
   });
 
-  it("prefers the __Host- cookie and still reads sessions made before it", () => {
+  it("reads only the __Host- cookie when Secure (an unprefixed one could be planted from a subdomain)", () => {
     const jar = (c: Record<string, string>) => (n: string) => c[n];
     expect(readSessionToken(jar({ [HOST_SESSION_COOKIE]: "new", [LEGACY_SESSION_COOKIE]: "old" }), true)).toBe("new");
-    expect(readSessionToken(jar({ [LEGACY_SESSION_COOKIE]: "old" }), true)).toBe("old");
+    expect(readSessionToken(jar({ [LEGACY_SESSION_COOKIE]: "planted" }), true)).toBeUndefined();
+    expect(readSessionToken(jar({ [HOST_SESSION_COOKIE]: "" }), true)).toBeUndefined();
     expect(readSessionToken(jar({}), true)).toBeUndefined();
+  });
+
+  it("reads the two-step challenge cookie the same way", () => {
+    const jar = (c: Record<string, string>) => (n: string) => c[n];
+    expect(readChallengeToken(jar({ "__Host-gcrm_2fa": "a", gcrm_2fa: "b" }), true)).toBe("a");
+    expect(readChallengeToken(jar({ gcrm_2fa: "b" }), true)).toBeUndefined();
+    expect(readChallengeToken(jar({ "__Host-gcrm_2fa": "a", gcrm_2fa: "b" }), false)).toBe("b");
   });
 
   it("ignores a __Host- cookie on plain http", () => {

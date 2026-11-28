@@ -104,6 +104,48 @@ export function bestProduct<P extends { name: string; bank: string }>(reportName
   return scored[0] && scored[0].n > 0 && scored[0].n > (scored[1]?.n ?? 0) ? scored[0].p : null;
 }
 
+/** A sale the report row may point to (only what matching needs). */
+export type MatchCandidate = { reference: string | null; product: { name: string; bank: string } };
+export type PickResult<T> = { sale: T } | { ambiguous: number } | null;
+
+/**
+ * Which of the candidate sales (same customer by mobile, or same last 4 digits) a
+ * report row points to when its reference did not match any sale.
+ *
+ * - A row with its own reference only takes a sale that has NO reference yet: a sale
+ *   carrying a different reference is a different application, never this one.
+ * - A row that names a card only takes a sale for that card (some word in common).
+ * - `requireCard` (masked mobile): without a card name nothing is matched at all.
+ * - Several left: the one the card name clearly points to, else "ambiguous".
+ */
+export function pickSaleFor<T extends MatchCandidate>(
+  row: { reference: string; product: string },
+  candidates: T[],
+  opts: { requireCard?: boolean } = {},
+): PickResult<T> {
+  const named = !!row.product.trim();
+  if (opts.requireCard && !named) return null;
+  const scored = candidates
+    .filter((s) => !row.reference.trim() || !s.reference)
+    .map((s) => ({ s, n: named ? productScore(row.product, s.product) : 0 }))
+    .filter((x) => !named || x.n > 0)
+    .sort((a, b) => b.n - a.n);
+  if (!scored.length) return null;
+  if (scored.length === 1) return { sale: scored[0].s };
+  if (scored[0].n > 0 && scored[0].n > scored[1].n) return { sale: scored[0].s };
+  return { ambiguous: scored.length };
+}
+
+/**
+ * A mobile number an admin typed for a new customer must agree with the report row:
+ * the same number when the row has it in full, the same last 4 digits when masked.
+ */
+export function typedPhoneMatchesRow(typed: string, row: { phone: string | null; hint: string | null }): boolean {
+  if (row.phone) return typed === row.phone;
+  if (row.hint) return typed.slice(-4) === row.hint;
+  return true;
+}
+
 // ---- status as the admin decided it -------------------------------------------
 
 /**

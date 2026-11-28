@@ -45,31 +45,41 @@ export function SendLinkDialog({ leadId, products, templates: allTemplates, aiOn
   const [building, startBuild] = useTransition();
   const [sending, startSend] = useTransition();
 
+  // Each opening (or a new lead) starts from a clean form. Adjusted during render, so the last lead's message
+  // never paints; the effect below only loads the options.
+  const openKey = open ? leadId : null;
+  const [seenOpenKey, setSeenOpenKey] = useState<string | null>(null);
+  if (openKey !== seenOpenKey) {
+    setSeenOpenKey(openKey);
+    if (openKey) {
+      setProductId(defaultProductId ?? products[0]?.id ?? "");
+      setTouched(false);
+      setOptions(null);
+      setMessage("");
+      setLink("");
+      setError(null);
+    }
+  }
   useEffect(() => {
     if (!open) return;
-    setProductId(defaultProductId ?? products[0]?.id ?? "");
-    setTouched(false);
-    setOptions(null);
-    setMessage("");
-    setLink("");
-    setError(null);
     let live = true;
     void linkOptionsAction(leadId).then((r) => { if (live && r.ok) setOptions(r.data); });
     return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, leadId]);
 
   // Default message: a reminder when this card's link was already sent, otherwise the first link template.
-  useEffect(() => {
-    if (!open || !options || touched) return;
+  // Chosen during render whenever the options or the card change, until the person picks one themselves.
+  const [defaultedFor, setDefaultedFor] = useState<{ options: typeof options; alreadySent: boolean } | null>(null);
+  if (open && options && !touched && (defaultedFor?.options !== options || defaultedFor.alreadySent !== alreadySent)) {
+    setDefaultedFor({ options, alreadySent });
     const pick = (alreadySent ? options.templates.find((t) => t.followUp) : options.templates.find((t) => !t.followUp)) ?? options.templates[0];
     setSource(pick?.id ?? "AI");
-  }, [open, options, alreadySent, touched]);
+  }
 
   function build(useAi = source === "AI") {
     if (!productId) return;
-    setError(null);
     startBuild(async () => {
+      setError(null);
       const r = await buildMessageAction({ leadId, productId, templateId: useAi ? null : source, useAi, language: lang as "Hinglish" });
       if (!r.ok) { setError(r.error); setMessage(""); setLink(""); return; }
       setMessage(r.data.message);

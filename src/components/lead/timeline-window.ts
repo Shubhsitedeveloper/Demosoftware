@@ -24,3 +24,14 @@ export function timelineWindow<T extends { at: Date }>(items: T[], limit: number
     nextLimit: hasOlder && limit < TIMELINE_MAX ? Math.min(TIMELINE_MAX, limit + TIMELINE_PAGE) : null,
   };
 }
+
+/** On a phone the first view shows only this many entries; the rest of the page opens on "Show older". */
+export const TIMELINE_PHONE_FIRST = 5;
+
+/**
+ * Whether a phone starts with the short list: only on the first page (an explicit `?history=` means the person
+ * already asked for older entries) and only when there is something to hide.
+ */
+export function phoneStartsCollapsed(shownCount: number, limit: number): boolean {
+  return limit <= TIMELINE_PAGE && shownCount > TIMELINE_PHONE_FIRST;
+}

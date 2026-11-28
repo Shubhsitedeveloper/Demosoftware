@@ -10,9 +10,9 @@ import { audit } from "@/lib/audit";
 import { normalizePhone } from "@/lib/phone";
 import { createLead, phoneHash, rescoreLead } from "@/lib/leads";
 import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
-import { bestProduct, maskedPhoneHint, normRef, parseAmount, parseReportDate, resolveStatus } from "@/lib/gromo-report";
+import { bestProduct, maskedPhoneHint, normRef, parseAmount, parseReportDate, productScore, resolveStatus, typedPhoneMatchesRow } from "@/lib/gromo-report";
 import { nextSaleState, shareFor } from "@/lib/sales-core";
-import { syncLeadStatus } from "@/lib/sales";
+import { moveOpenSales, salesByReference, syncLeadStatus } from "@/lib/sales";
 import { optionsSchema, rowSchema, type ReportOptions, type ReportRow } from "./schema";
 
 /**
@@ -29,6 +29,8 @@ type Parsed = {
   date: Date | null;
   phone: string | null;
   hint: string | null;
+  /** Card name in the report ("" when none). */
+  product: string;
 };
 
 function parseRow(row: ReportRow, options: ReportOptions): Parsed {
@@ -41,6 +43,8 @@ function parseRow(row: ReportRow, options: ReportOptions): Parsed {
   const reference = normRef(r.reference);
   const hint = phone ? phone.slice(-4) : maskedPhoneHint(r.phone);
   if (!reference && !phone && !hint) throw new Error("This row has no reference or mobile number, so it cannot be matched later.");
+  // A masked mobile alone is matched later by its last 4 digits plus the card name.
+  if (!reference && !phone && !r.product) throw new Error("This row has only the last 4 digits and no card name or reference, so it could never be matched again.");
   return {
     to: resolved,
     explicit: resolved === "APPROVED" && paid != null && paid > 0 ? paid : null,
@@ -48,14 +52,21 @@ function parseRow(row: ReportRow, options: ReportOptions): Parsed {
     date: parseReportDate(r.date),
     phone,
     hint,
+    product: r.product,
   };
 }
 
 /** A sale already holding this reference (any spelling), if there is one. */
 async function saleWithReference(reference: string, tx: Prisma.TransactionClient | typeof db = db) {
   if (!reference) return null;
-  return tx.sale.findFirst({ where: { reference: { equals: reference, mode: "insensitive" } }, select: { id: true, leadId: true } });
+  return (await salesByReference([reference], tx))[0] ?? null;
 }
+
+type LeadChoice = { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean };
+const leadSelect = { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } } as const;
+const toChoice = (exact: boolean) => (l: { id: string; name: string; phoneLast4: string; assignedTo: { id: string; name: string } | null }): LeadChoice => ({
+  id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact,
+});
 
 export type CreateChoices = {
   status: SaleStatus;
@@ -68,9 +79,13 @@ export type CreateChoices = {
   /** Best guess from the card name in the row. */
   productId: string | null;
   /** Customers this row may belong to (exact mobile match, or the last 4 digits of a masked number). */
-  leads: { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean }[];
-  /** The row has a full mobile number that is not in the CRM yet: a minimal lead can be created. */
+  leads: LeadChoice[];
+  /** A new customer can be added from the dialog (always, unless the row's full number is already a customer). */
   canCreateLead: boolean;
+  /** The row's full mobile number, shown masked; the admin does not have to type it. */
+  rowHasFullPhone: boolean;
+  /** Last 4 digits the customer's mobile must end with (from the row), if known. */
+  last4: string | null;
 };
 
 const LEAD_CHOICES = 20;
@@ -85,14 +100,9 @@ export async function saleFromRowChoices(row: ReportRow, options: ReportOptions 
       db.user.findMany({ where: { active: true }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } }),
       db.product.findMany({ where: { active: true }, select: { id: true, name: true, bank: true, commission: true }, orderBy: [{ bank: "asc" }, { name: "asc" }] }),
       p.phone
-        ? db.lead.findMany({ where: { phoneHash: phoneHash(p.phone) }, select: { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } } })
+        ? db.lead.findMany({ where: { phoneHash: phoneHash(p.phone) }, select: leadSelect })
         : p.hint
-          ? db.lead.findMany({
-              where: { phoneLast4: p.hint },
-              select: { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } },
-              orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
-              take: LEAD_CHOICES,
-            })
+          ? db.lead.findMany({ where: { phoneLast4: p.hint }, select: leadSelect, orderBy: [{ updatedAt: "desc" }, { id: "asc" }], take: LEAD_CHOICES })
           : Promise.resolve([]),
     ]);
     return {
@@ -103,20 +113,53 @@ export async function saleFromRowChoices(row: ReportRow, options: ReportOptions 
       agents: agents.map((a) => ({ id: a.id, name: a.role === "ADMIN" ? `${a.name} (agency direct)` : a.name, direct: a.role === "ADMIN" })),
       products: products.map((x) => ({ id: x.id, label: `${x.bank} ${x.name}`, commission: x.commission })),
       productId: bestProduct(r.product, products)?.id ?? null,
-      leads: leads.map((l) => ({ id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact: !!p.phone })),
-      canCreateLead: !!p.phone && leads.length === 0,
+      leads: leads.map(toChoice(!!p.phone)),
+      canCreateLead: !(p.phone && leads.length > 0),
+      rowHasFullPhone: !!p.phone,
+      last4: p.hint,
     };
+  });
+}
+
+const searchSchema = z.string().trim().max(60);
+
+/**
+ * Find the customer for a report row by name or by the last 4 digits. When the row
+ * shows (part of) the mobile number, only customers whose number fits it are offered.
+ */
+export async function searchCustomersForRow(row: ReportRow, options: ReportOptions, query: string) {
+  return run(async (): Promise<LeadChoice[]> => {
+    await actionUser(["ADMIN"]);
+    const p = parseRow(row, options);
+    const q = searchSchema.parse(query);
+    if (p.phone) return (await db.lead.findMany({ where: { phoneHash: phoneHash(p.phone) }, select: leadSelect })).map(toChoice(true));
+    const digits = q.replace(/\D/g, "");
+    const byText: Prisma.LeadWhereInput[] = [];
+    if (/[a-z]/i.test(q) && q.length >= 2) byText.push({ name: { contains: q, mode: "insensitive" } });
+    if (digits.length >= 4 && !/[a-z]/i.test(q)) byText.push({ phoneLast4: digits.slice(-4) });
+    if (!byText.length) return [];
+    const leads = await db.lead.findMany({
+      where: { AND: [{ OR: byText }, ...(p.hint ? [{ phoneLast4: p.hint }] : [])] },
+      select: leadSelect,
+      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+      take: LEAD_CHOICES,
+    });
+    return leads.map(toChoice(false));
   });
 }
 
 const createSchema = z.object({
   agentId: z.string().min(1, "Choose the agent").max(64),
   productId: z.string().min(1, "Choose the card").max(64),
-  /** Empty = create a minimal lead from the row's mobile number. */
+  /** Empty = a new customer (from the row's mobile number, or the one typed below). */
   leadId: z.string().max(64).optional(),
+  /** New customer: name and full mobile number typed by the admin (the row's own number wins when it has one). */
+  newLead: z.object({ name: z.string().trim().max(120).optional(), phone: z.string().trim().max(20).optional() }).optional(),
+  /** The customer belongs to another agent: hand it (and its open applications) to the agent who made the sale. */
+  assignLead: z.boolean().optional(),
 });
 
-export type CreateResult = { saleId: string; duplicate: boolean; leadCreated: boolean };
+export type CreateResult = { saleId: string; duplicate: boolean; leadCreated: boolean; leadAssigned: boolean };
 
 export async function createSaleFromRow(row: ReportRow, options: ReportOptions, input: z.input<typeof createSchema>) {
   return run(async (): Promise<CreateResult> => {
@@ -126,14 +169,18 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
 
     // Applied twice (double click, second tab, same file next month): the first sale stands.
     const already = await saleWithReference(p.reference);
-    if (already) return { saleId: already.id, duplicate: true, leadCreated: false };
+    if (already) return { saleId: already.id, duplicate: true, leadCreated: false, leadAssigned: false };
 
     const [agent, product] = await Promise.all([
       db.user.findFirst({ where: { id: data.agentId, active: true }, select: { id: true, name: true, role: true, payoutShare: true } }),
-      db.product.findUnique({ where: { id: data.productId }, select: { id: true, name: true, bank: true, commission: true } }),
+      db.product.findFirst({ where: { id: data.productId, active: true }, select: { id: true, name: true, bank: true, commission: true } }),
     ]);
     if (!agent) throw new Error("Agent not found or inactive");
-    if (!product) throw new Error("Card not found");
+    if (!product) throw new Error("Card not found or no longer active");
+    // Without a reference or full number the next report finds this sale by last 4 digits + card name only.
+    if (!p.reference && !p.phone && productScore(p.product, product) === 0) {
+      throw new Error("This row has no reference, so the card must be the one named in the report. Otherwise the next report cannot find this sale.");
+    }
 
     // ---- the customer --------------------------------------------------------
     let leadId: string;
@@ -147,17 +194,30 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
       }
       leadId = lead.id;
     } else {
-      if (!p.phone) throw new Error("Choose the customer. The row has no full mobile number to create one from.");
-      const existing = await db.lead.findUnique({ where: { phoneHash: phoneHash(p.phone) }, select: { id: true } });
-      if (existing) leadId = existing.id;
+      // The row's own full number, else the number the admin typed (which must fit the row).
+      const typed = normalizePhone(data.newLead?.phone);
+      if (!p.phone && data.newLead?.phone && !typed) throw new Error("Enter the customer's full 10-digit mobile number.");
+      if (p.phone && typed && typed !== p.phone) throw new Error("This mobile number is not the one in the report row.");
+      const phone = p.phone ?? typed;
+      if (!phone) throw new Error("Choose the customer, or enter the new customer's full mobile number.");
+      if (!typedPhoneMatchesRow(phone, p)) throw new Error(`This mobile number does not end in ${p.hint}, the last 4 digits in the report row.`);
+      const found = await leadByPhone(phone);
+      if (found) leadId = found;
       else {
-        const created = await createLead(
-          { name: `GroMo customer ${p.phone.slice(-4)}`, phone: p.phone, source: "GroMo report", assignedToId: agent.role === "ADMIN" ? null : agent.id },
-          user,
-          false,
-        );
+        const name = data.newLead?.name?.trim() || `GroMo customer ${phone.slice(-4)}`;
+        let created: Awaited<ReturnType<typeof createLead>>;
+        try {
+          created = await createLead({ name, phone, source: "GroMo report", assignedToId: agent.role === "ADMIN" ? null : agent.id }, user, false);
+        } catch (e) {
+          // Two tabs creating the same customer at the same moment: the second one uses the first one's lead.
+          if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
+          const first = await leadByPhone(phone);
+          if (!first) throw new Error("Another change was being saved at the same time. Please try again.");
+          created = { ok: false, reason: "duplicate", existingId: first };
+        }
         if (!created.ok) {
           if (created.reason === "suppressed") throw new Error("This number is on the Do-Not-Call list, so no lead can be created for it. Record the sale on an existing customer.");
+          if (created.reason === "invalid_phone") throw new Error("Enter the customer's full 10-digit mobile number.");
           if (created.reason !== "duplicate" || !created.existingId) throw new Error("Could not create the customer from this row.");
           leadId = created.existingId; // created a moment ago by a second click
         } else {
@@ -166,6 +226,12 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
         }
       }
     }
+
+    // ---- who owns the customer ----------------------------------------------
+    // The paid agent must be able to open the customer. The admin chooses in the dialog whether
+    // the customer moves to them; the open applications follow the lead, as on every reassignment.
+    const owner = (await db.lead.findUnique({ where: { id: leadId }, select: { assignedToId: true } }))?.assignedToId ?? null;
+    const reassign = !leadCreated && agent.role !== "ADMIN" && owner !== agent.id && !!data.assignLead;
 
     // ---- the sale ------------------------------------------------------------
     const now = new Date();
@@ -209,6 +275,10 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
           await tx.activity.create({
             data: { leadId, userId: user.id, type: "STATUS", note: `GroMo report: ${product.bank} ${product.name} recorded as ${SALE_STATUS_LABEL[next.status]}` },
           });
+          if (reassign) {
+            await tx.lead.update({ where: { id: leadId }, data: { assignedToId: agent.id } });
+            await moveOpenSales([leadId], agent.id, tx);
+          }
           await syncLeadStatus(leadId, tx);
           return sale.id;
         },
@@ -222,7 +292,7 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
         (await saleWithReference(p.reference)) ??
         (await db.sale.findUnique({ where: { leadId_productId: { leadId, productId: product.id } }, select: { id: true } }));
       if (!first) throw new Error("Another change was being saved at the same time. Please try again.");
-      return { saleId: first.id, duplicate: true, leadCreated };
+      return { saleId: first.id, duplicate: true, leadCreated, leadAssigned: false };
     }
 
     await Promise.all([
@@ -234,11 +304,16 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
         agentId: agent.id,
         ...(p.reference ? { reference: p.reference } : {}),
         ...(leadCreated ? { leadCreated: true } : {}),
+        ...(reassign ? { leadAssignedFrom: owner, leadAssignedTo: agent.id } : {}),
       }),
     ]);
     for (const path of ["/sales", "/earnings", "/leaderboard", "/dashboard", "/leads"]) revalidatePath(path);
-    return { saleId, duplicate: false, leadCreated };
+    return { saleId, duplicate: false, leadCreated, leadAssigned: reassign };
   });
+}
+
+async function leadByPhone(phone: string): Promise<string | null> {
+  return (await db.lead.findUnique({ where: { phoneHash: phoneHash(phone) }, select: { id: true } }))?.id ?? null;
 }
 
 class Duplicate extends Error {}
