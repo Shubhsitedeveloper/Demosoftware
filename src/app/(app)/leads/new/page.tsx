@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/misc";
 import { assignableUsers } from "../_list/queries";
 import { LeadForm } from "./lead-form";
 
-export const metadata = { title: "Naya lead" };
+export const metadata = { title: "New lead" };
 
 export default async function NewLeadPage() {
   const user = await requireUser();
@@ -15,7 +15,7 @@ export default async function NewLeadPage() {
   return (
     <div className="animate-in mx-auto max-w-3xl">
       <Link href="/leads" className="mb-3 inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Leads</Link>
-      <PageHeader title="Naya lead" description="Duplicate number apne aap check hota hai." />
+      <PageHeader title="New lead" description="Duplicate numbers are checked automatically." />
       <LeadForm agents={agents} canAssign={manage} />
     </div>
   );

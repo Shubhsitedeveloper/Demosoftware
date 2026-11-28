@@ -11,7 +11,7 @@ import { MonthSelect } from "../earnings/month-select";
 export const metadata = { title: "Leaderboard" };
 
 const METRICS = {
-  earning: { label: "Earning", key: (r: LeaderRow) => r.earning },
+  earning: { label: "Earnings", key: (r: LeaderRow) => r.earning },
   approvals: { label: "Approvals", key: (r: LeaderRow) => r.approved },
   calls: { label: "Calls", key: (r: LeaderRow) => r.calls },
 } as const;
@@ -52,7 +52,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
     <div className="animate-in">
       <PageHeader
         title="Leaderboard"
-        description={`${monthLabel(month)}${myRank ? ` · Aapki rank #${myRank} / ${rows.length}` : ""}`}
+        description={`${monthLabel(month)}${myRank ? ` · You are #${myRank} of ${rows.length}` : ""}`}
         actions={<MonthSelect months={months} value={month} />}
       />
 
@@ -64,7 +64,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
             role="tab"
             aria-selected={metric === m}
             scroll={false}
-            className={cn("rounded-lg px-4 py-1.5 text-sm transition-colors", metric === m ? "bg-primary text-on-primary font-medium" : "text-fg-muted hover:text-fg")}
+            className={cn("min-h-10 cursor-pointer rounded-lg px-4 py-1.5 text-sm transition-colors", metric === m ? "bg-primary text-on-primary font-medium" : "text-fg-muted hover:text-fg")}
           >
             {METRICS[m].label}
           </Link>
@@ -72,7 +72,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
       </div>
 
       {rows.length === 0 ? (
-        <Card><EmptyState icon={Trophy} title="Abhi koi data nahi" description="Calls aur sales shuru hote hi leaderboard bharega." /></Card>
+        <Card><EmptyState icon={Trophy} title="No data yet" description="The leaderboard fills in as soon as calls and sales start." /></Card>
       ) : (
         <>
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
@@ -83,7 +83,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                 <div key={r.userId} className={cn("relative overflow-hidden rounded-2xl border border-border bg-gradient-to-br to-surface p-5 shadow-card", tone, i === 0 && "sm:order-2 sm:-translate-y-1", i === 1 && "sm:order-1", i === 2 && "sm:order-3", r.userId === user.id && "ring-2 ring-primary")}>
                   <div className="flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-sm font-semibold"><Icon className="h-4 w-4" /> #{i + 1}</span>
-                    {r.userId === user.id && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-medium text-on-primary">Aap</span>}
+                    {r.userId === user.id && <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-medium text-on-primary">You</span>}
                   </div>
                   <div className="mt-4 flex items-center gap-3">
                     <Avatar name={r.name} className="h-11 w-11 text-sm" />
@@ -98,7 +98,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
           </div>
 
           <Card>
-            <CardHeader title="Poori team" description="Target progress is mahine ke hisaab se" />
+            <CardHeader title="Full team" description="Progress against this month's targets" />
             <ol className="divide-y divide-border">
               {rows.map((r, i) => {
                 const callTarget = r.target ? r.target.callsPerDay * days : 0;
@@ -108,7 +108,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                     <div className="flex min-w-0 items-center gap-3">
                       <Avatar name={r.name} />
                       <div className="min-w-0">
-                        <p className="truncate font-medium">{r.name}{r.userId === user.id && <span className="ml-1.5 text-xs text-primary">(aap)</span>}</p>
+                        <p className="truncate font-medium">{r.name}{r.userId === user.id && <span className="ml-1.5 text-xs text-primary">(you)</span>}</p>
                         <p className="text-xs text-fg-subtle">{r.role === "TEAM_LEADER" ? "Team Leader" : "Agent"}</p>
                       </div>
                     </div>
@@ -116,11 +116,11 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                       <Metric icon={PhoneCall} label="Calls" value={formatNum(r.calls)} />
                       <Metric icon={Send} label="Links" value={formatNum(r.linksSent)} />
                       <Metric icon={CheckCircle2} label="Approved" value={formatNum(r.approved)} />
-                      <div className="md:hidden"><p className="text-[11px] text-fg-subtle">Earning</p><p className="font-medium">{showMoney(r) ? formatINR(money(r)) : "—"}</p></div>
+                      <div className="md:hidden"><p className="text-[11px] text-fg-subtle">Earnings</p><p className="font-medium">{showMoney(r) ? formatINR(money(r)) : "—"}</p></div>
                     </div>
                     <div className="col-span-2 space-y-2 pl-11 md:col-span-1 md:pl-0">
                       <div className="hidden items-baseline justify-between md:flex">
-                        <span className="text-[11px] text-fg-subtle">Earning</span>
+                        <span className="text-[11px] text-fg-subtle">Earnings</span>
                         <span className="tnum text-sm font-semibold">{showMoney(r) ? formatINR(money(r)) : <Lock className="h-3 w-3 text-fg-subtle" aria-label="Private" />}</span>
                       </div>
                       {r.target ? (
@@ -129,7 +129,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                           <TargetBar label="Calls" value={r.calls} max={callTarget} />
                         </>
                       ) : (
-                        <p className="text-xs text-fg-subtle">Target set nahi</p>
+                        <p className="text-xs text-fg-subtle">No target set</p>
                       )}
                     </div>
                   </li>
@@ -137,8 +137,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
               })}
             </ol>
           </Card>
-          {user.role === "AGENT" && <p className="mt-3 text-xs text-fg-subtle">Privacy: dusre agents ki kamaai sirf Admin aur Team Leader dekh sakte hain.</p>}
-          {month === monthKey() && <p className="mt-1 text-xs text-fg-subtle">Calls target = roz ka target × {days} working din (Sunday chhod kar).</p>}
+          {user.role === "AGENT" && <p className="mt-3 text-xs text-fg-subtle">Privacy: only admins and team leaders can see other agents' earnings.</p>}
+          {month === monthKey() && <p className="mt-1 text-xs text-fg-subtle">Calls target = daily target × {days} working days (Sundays excluded).</p>}
         </>
       )}
     </div>

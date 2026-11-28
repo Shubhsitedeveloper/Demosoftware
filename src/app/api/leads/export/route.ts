@@ -19,8 +19,8 @@ function csvCell(v: unknown): string {
 export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canExport(user)) return NextResponse.json({ error: "Sirf Admin export kar sakta hai" }, { status: 403 });
-  if (!rateLimit(`export:${user.id}`, 10, 10 * 60_000).ok) return NextResponse.json({ error: "Bahut zyada exports, thodi der baad" }, { status: 429 });
+  if (!canExport(user)) return NextResponse.json({ error: "Only an admin can export leads" }, { status: 403 });
+  if (!rateLimit(`export:${user.id}`, 10, 10 * 60_000).ok) return NextResponse.json({ error: "Too many exports. Please try again later." }, { status: 429 });
 
   const sp = Object.fromEntries(req.nextUrl.searchParams.entries());
   const leads = await db.lead.findMany({

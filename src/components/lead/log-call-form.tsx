@@ -27,7 +27,7 @@ const OUTCOME_TONE: Record<CallOutcome, "success" | "danger" | "warning" | "prim
 export function LogCallForm({
   leadId,
   status,
-  submitLabel = "Save karein",
+  submitLabel = "Save call",
   onSubmit,
   shortcuts = false,
   secondary,
@@ -90,7 +90,7 @@ export function LogCallForm({
     if (ex.employment && ex.employment in EMPLOYMENT_LABEL) p.employment = ex.employment as Employment;
     if (Object.keys(p).length) setProfile(p);
     setSuggestion(null);
-    toast.success("AI suggestion laga diya");
+    toast.success("Suggestion applied");
   }
 
   async function submit() {
@@ -124,7 +124,7 @@ export function LogCallForm({
   return (
     <div className="space-y-4">
       <div>
-        <p className="mb-2 text-[13px] font-medium text-fg">Call ka result</p>
+        <p className="mb-2 text-[13px] font-medium text-fg">Call result</p>
         <div className="flex flex-wrap gap-2">
           {CALL_OUTCOMES.map((o, i) => (
             <Chip key={o} active={outcome === o} tone={OUTCOME_TONE[o]} onClick={() => setOutcome(outcome === o ? null : o)} shortcut={shortcuts ? String(i + 1) : undefined}>
@@ -138,14 +138,14 @@ export function LogCallForm({
         <div className="mb-2 flex items-center justify-between gap-2">
           <label htmlFor={`note-${leadId}`} className="text-[13px] font-medium">Note</label>
           <Button type="button" size="sm" variant="ghost" onClick={cleanNote} loading={aiPending} disabled={note.trim().length < 3} className="text-accent hover:bg-accent-soft hover:text-accent">
-            {!aiPending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "AI se saaf karo" : "Smart fill"}
+            {!aiPending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "Clean up with AI" : "Smart fill"}
           </Button>
         </div>
         <Textarea
           id={`note-${leadId}`}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="Jaise: salary 40k, kal 4 baje call karna, Amazon card mein interest"
+          placeholder="e.g. Salary 40K, call back tomorrow 4 PM, interested in the Amazon card"
           maxLength={2000}
           rows={3}
         />
@@ -162,13 +162,13 @@ export function LogCallForm({
               {suggestion.extracted.city && <li>City: <b className="text-fg">{suggestion.extracted.city}</b></li>}
             </ul>
             <div className="mt-3 flex gap-2">
-              <Button type="button" size="sm" onClick={acceptSuggestion}><Check className="h-3.5 w-3.5" /> Laga do</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setSuggestion(null)}>Rehne do</Button>
+              <Button type="button" size="sm" onClick={acceptSuggestion}><Check className="h-3.5 w-3.5" /> Apply</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setSuggestion(null)}>Dismiss</Button>
             </div>
           </div>
         )}
         {profile && (
-          <p className="mt-2 text-xs text-fg-muted">Profile bhi update hoga: {Object.entries(profile).map(([k, v]) => `${k}: ${v}`).join(", ")}</p>
+          <p className="mt-2 text-xs text-fg-muted">Profile will also be updated: {Object.entries(profile).map(([k, v]) => `${k}: ${v}`).join(", ")}</p>
         )}
       </div>
 
@@ -185,7 +185,7 @@ export function LogCallForm({
         {custom && (
           <input
             type="datetime-local"
-            aria-label="Follow-up date aur time (IST)"
+            aria-label="Follow-up date and time (IST)"
             className="mt-2 h-10 w-full rounded-xl border border-border-strong bg-surface px-3 text-fg focus:border-primary focus:outline-none sm:w-auto"
             min={toIstLocal(new Date())}
             value={followUp ? toIstLocal(followUp) : ""}
@@ -195,7 +195,7 @@ export function LogCallForm({
         {followUp && (
           <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary-soft px-2 py-1 text-xs text-primary">
             {formatDate(followUp, true)}
-            <button type="button" onClick={() => { setFollowUp(null); setCustom(false); }} aria-label="Follow-up hatayein" className="cursor-pointer"><X className="h-3 w-3" /></button>
+            <button type="button" onClick={() => { setFollowUp(null); setCustom(false); }} aria-label="Remove follow-up" className="-m-2 grid h-8 w-8 cursor-pointer place-items-center"><X className="h-3 w-3" /></button>
           </p>
         )}
       </div>

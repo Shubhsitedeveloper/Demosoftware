@@ -8,7 +8,7 @@
 - Phone numbers: stored encrypted. Show with `displayPhone(user, lead)` (masked for non-admins). Never send phone/PAN/name to AI. Use `normalizePhone`, `phoneHash`, `createLead` from `@/lib/leads`.
 - AI: functions in `@/lib/ai`. Check `aiEnabled()`; if false, return a sensible rule-based fallback (never error). Call `aiGuard(user)` before every AI call.
 - UI kit: `@/components/ui/{button,card,badge,input,misc,cn}`. Tokens: bg, surface, surface-2, fg, fg-muted, fg-subtle, border, border-strong, primary(-soft/-hover), success, warning, danger, info, accent (+ -soft). Rounded-2xl cards, rounded-xl inputs. Use `tnum` class on numbers. Icons: lucide-react (named imports only). Toasts: `import { toast } from "sonner"`.
-- Copy: Hinglish, short and friendly (e.g. "Lead save ho gaya", "Koi lead nahi mili").
+- Copy: English, short and clear (e.g. "Lead saved", "No leads found").
 - Formatting: `@/lib/format` (formatINR, formatDate, relativeTime, istStartOfDay, monthKey...). Labels/tones: `@/lib/constants`.
 - Mobile first: works at 375px. Tap targets ≥ 40px. Tables collapse to cards on mobile (`hidden md:block` table + `md:hidden` list).
 - Don't edit files you don't own. Shared libs in src/lib are read-only for feature work; add new files if needed.

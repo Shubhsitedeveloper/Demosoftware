@@ -41,25 +41,25 @@ export function matchCards(profile: Profile, cards: CardRule[]): CardMatch[] {
     const cibil = profile.cibil ?? null;
 
     if (inc != null) {
-      if (inc < card.minIncome) blockers.push(`Income ₹${card.minIncome.toLocaleString("en-IN")}/month chahiye`);
-      else reasons.push("Income criteria match");
+      if (inc < card.minIncome) blockers.push(`Income of ₹${card.minIncome.toLocaleString("en-IN")}/month required`);
+      else reasons.push("Income criteria met");
     }
     if (cibil != null && card.minCibil > 0) {
-      if (cibil < card.minCibil) blockers.push(`CIBIL ${card.minCibil}+ chahiye`);
+      if (cibil < card.minCibil) blockers.push(`CIBIL ${card.minCibil}+ required`);
       else reasons.push(`CIBIL ${cibil} ≥ ${card.minCibil}`);
     }
     if (profile.age != null && (profile.age < card.minAge || profile.age > card.maxAge)) {
-      blockers.push(`Age ${card.minAge}-${card.maxAge} honi chahiye`);
+      blockers.push(`Age must be ${card.minAge}-${card.maxAge}`);
     }
     const emp = card.employment.split(",").map((e) => e.trim()).filter(Boolean);
     if (profile.employment && emp.length && !emp.includes(profile.employment)) {
-      blockers.push("Employment type allowed nahi");
+      blockers.push("Employment type not accepted");
     }
     const cities = card.cities.split(",").map((c) => c.trim().toLowerCase()).filter(Boolean);
     if (profile.city && cities.length && !cities.includes("all") && !cities.includes(profile.city.trim().toLowerCase())) {
-      blockers.push(`${profile.city} mein available nahi`);
+      blockers.push(`Not available in ${profile.city}`);
     }
-    if (card.ltf) reasons.push("Lifetime free — easy pitch");
+    if (card.ltf) reasons.push("Lifetime free, easy to pitch");
 
     // Fit = approval likelihood (0-60) + value to agency (0-30) + easy pitch (0-10)
     let approval = 40;

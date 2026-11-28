@@ -78,26 +78,26 @@ export default async function SalesPage({
     <div className="animate-in">
       <PageHeader
         title="Sales"
-        description="Har GroMo link ka record: kisko bheja, kya hua, kitna kamaya"
+        description="Every GroMo link you sent: who got it, what happened and what it earned"
         actions={
           user.role === "ADMIN" && (
             <Link href="/sales/import" className={buttonClass("primary", "md")}>
-              <FileUp className="h-4 w-4" /> GroMo report upload
+              <FileUp className="h-4 w-4" aria-hidden /> Import GroMo report
             </Link>
           )
         }
       />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Links bheje" value={formatNum(stats.linksSent)} sub="is mahine" icon={Send} tone="warning" />
-        <Stat label="Applied" value={formatNum(stats.applied)} sub="is mahine" icon={FileCheck2} tone="info" />
-        <Stat label="Approved" value={formatNum(stats.approved)} sub="is mahine" icon={CheckCircle2} tone="success" />
-        <Stat label="Approval rate" value={`${approvalRate}%`} sub="decided mein se" icon={Percent} tone="accent" />
+        <Stat label="Links sent" value={formatNum(stats.linksSent)} sub="this month" icon={Send} tone="warning" />
+        <Stat label="Applied" value={formatNum(stats.applied)} sub="this month" icon={FileCheck2} tone="info" />
+        <Stat label="Approved" value={formatNum(stats.approved)} sub="this month" icon={CheckCircle2} tone="success" />
+        <Stat label="Approval rate" value={`${approvalRate}%`} sub="of decided sales" icon={Percent} tone="info" />
         <div className="col-span-2 lg:col-span-1">
           <Stat
-            label={manager ? "GroMo earning" : "Aapki kamaai"}
+            label={manager ? "GroMo earnings" : "Your earnings"}
             value={formatINR(manager ? stats.earning : stats.agentPayout)}
-            sub="is mahine"
+            sub="this month"
             icon={BadgeIndianRupee}
             tone="primary"
           />
@@ -116,9 +116,9 @@ export default async function SalesPage({
         {sales.length === 0 ? (
           <EmptyState
             icon={BadgeIndianRupee}
-            title="Koi sale nahi mili"
-            description="Lead page se GroMo link bhejte hi yahan record aa jayega."
-            action={<Link href="/leads" className={buttonClass("outline", "sm")}>Leads dekhein</Link>}
+            title="No sales found"
+            description="Send a GroMo link from a lead page and it will show up here."
+            action={<Link href="/leads" className={buttonClass("outline", "sm")}>View leads</Link>}
           />
         ) : (
           <>
@@ -129,9 +129,9 @@ export default async function SalesPage({
                     <th>Customer</th>
                     <th>Card</th>
                     {manager && <th>Agent</th>}
-                    <th>Bheja</th>
+                    <th>Sent</th>
                     <th>Status</th>
-                    <th className="text-right">Earning</th>
+                    <th className="text-right">Earnings</th>
                     <th>Update</th>
                   </tr>
                 </thead>
@@ -196,8 +196,8 @@ export default async function SalesPage({
         <nav className="mt-4 flex items-center justify-between text-sm text-fg-muted" aria-label="Pagination">
           <span className="tnum">{formatNum(total)} sales · page {page}/{pages}</span>
           <div className="flex gap-2">
-            {page > 1 && <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>Pichhla</Link>}
-            {page < pages && <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Agla</Link>}
+            {page > 1 && <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>Previous</Link>}
+            {page < pages && <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Next</Link>}
           </div>
         </nav>
       )}

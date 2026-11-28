@@ -18,7 +18,7 @@ const rowSchema = z.object({
   product: z.string().trim().max(160).optional().default(""),
   date: z.string().trim().max(60).optional().default(""),
 });
-const rowsSchema = z.array(rowSchema).min(1, "File mein koi row nahi hai").max(5000, "Ek baar mein 5000 rows tak upload karein");
+const rowsSchema = z.array(rowSchema).min(1, "The file has no rows").max(5000, "Upload up to 5,000 rows at a time");
 export type ReportRow = z.input<typeof rowSchema>;
 
 function mapStatus(raw: string): SaleStatus | null {
@@ -87,7 +87,7 @@ async function match(rows: z.infer<typeof rowsSchema>): Promise<{ matched: Inter
     const base = { row: rowNo, reference: r.reference, phoneLast4: norm ? norm.slice(-4) : "", status: r.status };
     const to = mapStatus(r.status);
     if (!to) {
-      unmatched.push({ ...base, reason: r.status ? `Status "${r.status.slice(0, 30)}" samajh nahi aaya` : "Status column khaali hai" });
+      unmatched.push({ ...base, reason: r.status ? `Unrecognised status "${r.status.slice(0, 30)}"` : "Status column is empty" });
       continue;
     }
     let sale = null;
@@ -110,11 +110,11 @@ async function match(rows: z.infer<typeof rowsSchema>): Promise<{ matched: Inter
       }
     }
     if (!sale) {
-      unmatched.push({ ...base, reason: !r.reference && !norm ? "Reference ya phone nahi mila" : "CRM mein matching sale nahi mili" });
+      unmatched.push({ ...base, reason: !r.reference && !norm ? "No reference or phone number" : "No matching sale in the CRM" });
       continue;
     }
     if (seen.has(sale.id)) {
-      unmatched.push({ ...base, reason: "Duplicate row (ye sale pehle hi match ho chuki)" });
+      unmatched.push({ ...base, reason: "Duplicate row (this sale is already matched)" });
       continue;
     }
     seen.add(sale.id);

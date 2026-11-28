@@ -14,16 +14,16 @@ const optInt = (min: number, max: number, msg: string) =>
   z.preprocess((v) => (v === "" || v == null ? null : Number(v)), z.number().int(msg).min(min, msg).max(max, msg).nullable());
 
 const schema = z.object({
-  name: z.string().trim().min(2, "Naam kam se kam 2 akshar ka ho").max(120),
-  phone: z.string().trim().min(10, "Sahi mobile number daalein").max(20),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(120),
+  phone: z.string().trim().min(10, "Enter a valid mobile number").max(20),
   city: z.string().trim().max(60).optional().default(""),
-  monthlyIncome: optInt(0, 10_000_000, "Income sahi daalein"),
+  monthlyIncome: optInt(0, 10_000_000, "Enter a valid income"),
   employment: z.preprocess((v) => (v === "" ? null : v), z.enum(EMPLOYMENT).nullable()),
-  cibil: optInt(300, 900, "CIBIL 300 se 900 ke beech ho"),
-  age: optInt(18, 100, "Age 18 se 100 ke beech ho"),
-  existingCards: optInt(0, 30, "Cards ki ginti sahi daalein"),
+  cibil: optInt(300, 900, "CIBIL must be between 300 and 900"),
+  age: optInt(18, 100, "Age must be between 18 and 100"),
+  existingCards: optInt(0, 30, "Enter a valid number of cards"),
   source: z.enum(LEAD_SOURCES).default("Manual"),
-  consent: z.literal(true, { error: "Customer ka consent zaroori hai" }),
+  consent: z.literal(true, { error: "Customer consent is required" }),
   assignedToId: z.string().max(40).optional().default(""),
 });
 
@@ -39,7 +39,7 @@ export async function createLeadAction(input: NewLeadForm): Promise<CreateLeadRe
     let assignedToId: string | null = null;
     if (user.role === "AGENT") assignedToId = user.id;
     else if (d.assignedToId) {
-      if (!(await canAssignTo(user, d.assignedToId))) throw new Error("Is agent ko assign nahi kar sakte");
+      if (!(await canAssignTo(user, d.assignedToId))) throw new Error("You cannot assign leads to this agent");
       assignedToId = d.assignedToId;
     }
     const r = await createLead(
@@ -48,12 +48,12 @@ export async function createLeadAction(input: NewLeadForm): Promise<CreateLeadRe
       true,
     );
     if (!r.ok) {
-      if (r.reason === "invalid_phone") return { ok: false as const, error: "Mobile number sahi nahi hai (10 digit, 6-9 se shuru)" };
+      if (r.reason === "invalid_phone") return { ok: false as const, error: "Invalid mobile number (10 digits, starting with 6-9)" };
       const visible = r.existingId ? await canAccessLead(user, r.existingId) : false;
       await audit(user.id, "lead.duplicate_blocked", "lead", r.existingId);
       return {
         ok: false as const,
-        error: visible ? "Ye number pehle se aapke leads mein hai" : "Ye number pehle se kisi aur agent ke paas hai",
+        error: visible ? "This number is already in your leads" : "This number is already assigned to another agent",
         existingId: visible ? r.existingId : undefined,
       };
     }

@@ -37,7 +37,7 @@ function ThemeToggle() {
         document.documentElement.classList.toggle("dark", next);
         try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
       }}
-      className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg"
+      className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg"
       aria-label={dark ? "Light mode" : "Dark mode"}
     >
       {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -75,7 +75,7 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
                     href={i.href}
                     aria-current={isActive(i.href) ? "page" : undefined}
                     className={cn(
-                      "group flex h-9 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
+                      "group flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors lg:h-9",
                       isActive(i.href) ? "bg-primary-soft font-medium text-primary" : "text-fg-muted hover:bg-surface-2 hover:text-fg",
                     )}
                   >
@@ -100,7 +100,7 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
           </div>
           <ThemeToggle />
           <form action={logoutAction}>
-            <button className="grid h-9 w-9 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-danger-soft hover:text-danger" aria-label="Logout">
+            <button className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-danger-soft hover:text-danger" aria-label="Sign out">
               <LogOut className="h-4 w-4" />
             </button>
           </form>
@@ -121,16 +121,16 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
           </span>
           <span className="text-sm font-semibold">{agency}</span>
         </div>
-        <button onClick={() => setOpen(true)} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Menu kholein">
+        <button onClick={() => setOpen(true)} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Open menu">
           <Menu className="h-5 w-5" />
         </button>
       </header>
 
       {open && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
-          <button className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" aria-label="Menu band karein" onClick={() => setOpen(false)} />
+          <button className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" aria-label="Close menu" onClick={() => setOpen(false)} />
           <div className="animate-in absolute inset-y-0 right-0 w-[82%] max-w-xs border-l border-border bg-surface shadow-pop">
-            <button onClick={() => setOpen(false)} className="absolute top-3 right-3 z-10 grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Band karein">
+            <button onClick={() => setOpen(false)} className="absolute top-3 right-3 z-10 grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Close">
               <X className="h-5 w-5" />
             </button>
             {sidebar}

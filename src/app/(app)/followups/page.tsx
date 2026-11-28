@@ -53,8 +53,8 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
 
   const tabs: { key: Tab; label: string; count: number }[] = [
     { key: "overdue", label: "Overdue", count: counts[0] },
-    { key: "today", label: "Aaj", count: counts[1] },
-    { key: "upcoming", label: "Agle 7 din", count: counts[2] },
+    { key: "today", label: "Today", count: counts[1] },
+    { key: "upcoming", label: "Next 7 days", count: counts[2] },
   ];
   const href = (t: Tab, s = team ? "team" : "mine") => `/followups?tab=${t}${s === "team" ? "&scope=team" : ""}`;
 
@@ -62,11 +62,11 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
     <div className="animate-in">
       <PageHeader
         title="Follow-ups"
-        description={counts[0] > 0 ? `${counts[0]} follow-up time nikal chuke hain. Pehle inhe call karein.` : "Sab follow-ups time par hain 👏"}
+        description={counts[0] > 0 ? `${counts[0]} ${counts[0] === 1 ? "follow-up is" : "follow-ups are"} overdue. Call these first.` : "All follow-ups are on schedule."}
         actions={
           manage && (
             <div className="inline-flex rounded-xl bg-surface-2 p-1" role="tablist" aria-label="Scope">
-              <Link href={href(tab, "mine")} role="tab" aria-selected={!team} className={cn("rounded-lg px-3 py-1.5 text-sm", !team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted")}>Mere</Link>
+              <Link href={href(tab, "mine")} role="tab" aria-selected={!team} className={cn("rounded-lg px-3 py-1.5 text-sm", !team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted")}>Mine</Link>
               <Link href={href(tab, "team")} role="tab" aria-selected={team} className={cn("rounded-lg px-3 py-1.5 text-sm", team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted")}>Team</Link>
             </div>
           )
@@ -95,9 +95,9 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
         <div className="rounded-2xl border border-border bg-surface">
           <EmptyState
             icon={tab === "overdue" ? CalendarCheck : AlarmClock}
-            title={tab === "overdue" ? "Koi overdue follow-up nahi" : tab === "today" ? "Aaj ke liye koi follow-up nahi" : "Agle 7 din khaali hain"}
-            description={tab === "overdue" ? "Bahut badhiya! Ab naye leads ko call karein." : "Lead kholkar follow-up time set karein."}
-            action={<Link href="/calling" className={buttonClass("primary")}><Phone className="h-4 w-4" aria-hidden /> Calling shuru karein</Link>}
+            title={tab === "overdue" ? "No overdue follow-ups" : tab === "today" ? "No follow-ups due today" : "Nothing scheduled for the next 7 days"}
+            description={tab === "overdue" ? "You are all caught up. Start calling new leads." : "Open a lead to schedule a follow-up."}
+            action={<Link href="/calling" className={buttonClass("primary")}><Phone className="h-4 w-4" aria-hidden /> Start calling</Link>}
           />
         </div>
       ) : (
@@ -126,13 +126,13 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
                     {l.activities[0]?.note && <p className="mt-1.5 line-clamp-2 text-sm text-fg-muted">“{l.activities[0].note}”</p>}
                   </Link>
                   <div className="flex shrink-0 gap-2">
-                    <a href={`/api/leads/${l.id}/dial?via=tel`} className={buttonClass("success", "md", "flex-1 sm:flex-none")} aria-label={`${l.name} ko call karein`}>
+                    <a href={`/api/leads/${l.id}/dial?via=tel`} className={buttonClass("success", "md", "flex-1 sm:flex-none")} aria-label={`Call ${l.name}`}>
                       <Phone className="h-4 w-4" aria-hidden /> Call
                     </a>
-                    <a href={`/api/leads/${l.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "md", "flex-1 sm:flex-none")} aria-label={`${l.name} ko WhatsApp karein`}>
+                    <a href={`/api/leads/${l.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "md", "flex-1 sm:flex-none")} aria-label={`WhatsApp ${l.name}`}>
                       <MessageCircle className="h-4 w-4" aria-hidden /> WhatsApp
                     </a>
-                    <Link href={`/leads/${l.id}`} className={buttonClass("ghost", "icon", "hidden sm:inline-flex")} aria-label="Lead kholein">
+                    <Link href={`/leads/${l.id}`} className={buttonClass("ghost", "icon", "hidden sm:inline-flex")} aria-label="Open lead">
                       <ChevronRight className="h-4 w-4" aria-hidden />
                     </Link>
                   </div>

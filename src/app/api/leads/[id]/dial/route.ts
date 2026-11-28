@@ -15,11 +15,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!(await canAccessLead(user, id))) return NextResponse.json({ error: "Not found" }, { status: 404, headers: noStore });
 
   const rl = rateLimit(`dial:${user.id}`, 120, 60 * 60_000);
-  if (!rl.ok) return NextResponse.json({ error: "Bahut zyada calls, thodi der baad try karein" }, { status: 429, headers: noStore });
+  if (!rl.ok) return NextResponse.json({ error: "Too many calls. Please try again later." }, { status: 429, headers: noStore });
 
   const lead = await db.lead.findUnique({ where: { id }, select: { id: true, phoneEnc: true, dnc: true } });
   if (!lead) return NextResponse.json({ error: "Not found" }, { status: 404, headers: noStore });
-  if (lead.dnc) return NextResponse.json({ error: "Ye number Do-Not-Call list mein hai" }, { status: 403, headers: noStore });
+  if (lead.dnc) return NextResponse.json({ error: "This number is on the Do-Not-Call list" }, { status: 403, headers: noStore });
 
   const via = req.nextUrl.searchParams.get("via") === "wa" ? "wa" : "tel";
   const text = (req.nextUrl.searchParams.get("text") ?? "").slice(0, 2000);

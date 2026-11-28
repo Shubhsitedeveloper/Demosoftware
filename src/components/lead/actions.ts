@@ -21,7 +21,7 @@ const FUNNEL: LeadStatus[] = ["NEW", "CALLED", "INTERESTED", "LINK_SENT", "APPLI
 
 async function mustLead(user: CurrentUser, leadId: string) {
   const lead = await scopedLead(user, leadId);
-  if (!lead) throw new Error("Lead nahi mila ya aapke paas access nahi hai");
+  if (!lead) throw new Error("Lead not found, or you do not have access to it");
   return lead;
 }
 
@@ -54,7 +54,7 @@ async function doLogCall(user: CurrentUser, raw: LogCallInput) {
   const input = logSchema.parse(raw);
   const lead = await mustLead(user, input.leadId);
   const note = input.note.trim() || null;
-  if (!input.outcome && !note && !input.status && input.followUpAt === undefined) throw new Error("Outcome ya note daalein");
+  if (!input.outcome && !note && !input.status && input.followUpAt === undefined) throw new Error("Select a call result or add a note");
 
   const ops = [];
   const data: Record<string, unknown> = {};
@@ -93,7 +93,7 @@ export async function logCallAction(input: LogCallInput) {
   return run(async () => {
     const user = await actionUser();
     await doLogCall(user, input);
-  }, "Save ho gaya");
+  }, "Saved");
 }
 
 // ---------------- Calling queue ----------------
@@ -122,15 +122,15 @@ export async function updateStatusAction(leadId: string, status: string) {
     await rescoreLead(lead.id);
     await audit(user.id, "lead.status", "lead", lead.id, { from: lead.status, to: s });
     refresh(lead.id);
-  }, "Status update ho gaya");
+  }, "Status updated");
 }
 
 const profileSchema = z.object({
-  name: z.string().trim().min(2, "Naam daalein").max(120),
+  name: z.string().trim().min(2, "Enter a name").max(120),
   city: z.string().trim().max(60).nullable(),
   monthlyIncome: z.number().int().min(0).max(100_000_000).nullable(),
   employment: z.enum(EMPLOYMENT).nullable(),
-  cibil: z.number().int().min(300, "CIBIL 300-900 hota hai").max(900, "CIBIL 300-900 hota hai").nullable(),
+  cibil: z.number().int().min(300, "CIBIL must be between 300 and 900").max(900, "CIBIL must be between 300 and 900").nullable(),
   age: z.number().int().min(18).max(100).nullable(),
   existingCards: z.number().int().min(0).max(30).nullable(),
   consent: z.boolean(),
@@ -149,7 +149,7 @@ export async function updateProfileAction(leadId: string, raw: ProfileInput) {
     await rescoreLead(lead.id);
     await audit(user.id, "lead.updated", "lead", lead.id, { fields: Object.keys(p) });
     refresh(lead.id);
-  }, "Profile update ho gaya");
+  }, "Profile updated");
 }
 
 export async function reassignAction(leadId: string, userId: string | null) {
@@ -158,7 +158,7 @@ export async function reassignAction(leadId: string, userId: string | null) {
     const lead = await mustLead(user, leadId);
     if (userId) {
       // Same rule as bulk assign: active AGENT/TEAM_LEADER inside the caller's scope only.
-      if (!(await canAssignTo(user, z.string().min(1).max(40).parse(userId)))) throw new Error("Is agent ko assign nahi kar sakte");
+      if (!(await canAssignTo(user, z.string().min(1).max(40).parse(userId)))) throw new Error("You cannot assign leads to this agent");
     }
     await db.$transaction([
       db.lead.update({ where: { id: lead.id }, data: { assignedToId: userId } }),
@@ -166,19 +166,19 @@ export async function reassignAction(leadId: string, userId: string | null) {
     ]);
     await audit(user.id, "lead.reassigned", "lead", lead.id, { from: lead.assignedToId, to: userId });
     refresh(lead.id);
-  }, "Lead assign ho gaya");
+  }, "Lead assigned");
 }
 
 export async function toggleDncAction(leadId: string, dnc: boolean) {
   return run(async () => {
     const user = await actionUser();
     const lead = await mustLead(user, leadId);
-    if (!dnc && user.role === "AGENT") throw new Error("DNC hatane ke liye Team Leader se kahein");
+    if (!dnc && user.role === "AGENT") throw new Error("Ask your Team Leader to remove Do-Not-Call");
     await db.lead.update({ where: { id: lead.id }, data: { dnc, ...(dnc ? { nextFollowUpAt: null } : {}) } });
-    await db.activity.create({ data: { leadId: lead.id, userId: user.id, type: "NOTE", note: dnc ? "Do-Not-Call list mein daala" : "Do-Not-Call se hataya" } });
+    await db.activity.create({ data: { leadId: lead.id, userId: user.id, type: "NOTE", note: dnc ? "Added to Do-Not-Call list" : "Removed from Do-Not-Call list" } });
     await audit(user.id, dnc ? "lead.dnc_on" : "lead.dnc_off", "lead", lead.id);
     refresh(lead.id);
-  }, dnc ? "Ab is number par call nahi hogi" : "DNC hata diya");
+  }, dnc ? "This number will no longer be called" : "Do-Not-Call removed");
 }
 
 // ---------------- AI: note summary ----------------
@@ -212,7 +212,7 @@ function ruleNote(note: string): NoteSuggestion {
 export async function aiCleanNoteAction(note: string) {
   return run(async (): Promise<NoteSuggestion> => {
     const user = await actionUser();
-    const text = z.string().trim().min(3, "Pehle note likhein").max(2000).parse(note);
+    const text = z.string().trim().min(3, "Write a note first").max(2000).parse(note);
     if (!aiEnabled()) return ruleNote(text);
     aiGuard(user);
     const nowIST = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "full", timeStyle: "short" }).format(new Date());
@@ -275,13 +275,13 @@ export async function aiPitchAction(leadId: string, language: string) {
     const lead = await mustLead(user, leadId);
     const matches = await cardMatchesFor(lead);
     const eligible = matches.filter((m) => m.eligible).slice(0, 5);
-    if (!eligible.length) throw new Error("Is profile ke liye koi eligible card nahi mila. Income/CIBIL check karein ya secured card try karein.");
+    if (!eligible.length) throw new Error("No eligible card found for this profile. Check income and CIBIL, or try a secured card.");
     if (!aiEnabled()) {
       const top = eligible[0];
       return {
         bestCardId: top.card.id,
-        why: top.reasons.join(". ") || "Profile ke hisaab se sabse achha fit",
-        pitch: `{name} ji, aapke profile ke hisaab se ${top.card.bank} ka ${top.card.name} card aapke liye perfect hai${top.card.ltf ? ", aur ye lifetime free hai" : ""}.`,
+        why: top.reasons.join(". ") || "Best fit for this profile",
+        pitch: `Hi {name}, based on your profile the ${top.card.bank} ${top.card.name} card is a great fit for you${top.card.ltf ? ", and it is lifetime free" : ""}.`,
         backupCardId: eligible[1]?.card.id ?? null,
         caution: null,
         ai: false,
@@ -303,11 +303,11 @@ export async function aiPitchAction(leadId: string, language: string) {
 // ---------------- Send GroMo link ----------------
 async function resolveLink(user: CurrentUser, lead: { assignedToId: string | null }, productId: string) {
   const product = await db.product.findUnique({ where: { id: productId } });
-  if (!product || !product.active) throw new Error("Card nahi mila");
+  if (!product || !product.active) throw new Error("Card not found");
   const ownerId = user.role === "AGENT" ? user.id : lead.assignedToId ?? user.id;
   const own = await db.productLink.findUnique({ where: { userId_productId: { userId: ownerId, productId } } });
   const url = own?.url ?? product.defaultLink;
-  if (!url) throw new Error("Is card ka GroMo link save nahi hai. 'Cards & Links' mein apna link daalein.");
+  if (!url) throw new Error("No GroMo link is saved for this card. Add your link under Cards & Links.");
   return { product, url };
 }
 
@@ -316,7 +316,7 @@ const msgSchema = z.object({
   productId: id,
   templateId: z.string().max(40).nullable(),
   useAi: z.boolean(),
-  language: z.enum(["Hinglish", "English", "Hindi"]).default("Hinglish"),
+  language: z.enum(["Hinglish", "English", "Hindi"]).default("English"),
   purpose: z.string().max(80).default("Share the application link after a call"),
   context: z.string().max(500).optional(),
 });
@@ -337,7 +337,7 @@ export async function buildMessageAction(raw: z.input<typeof msgSchema>) {
       ai = true;
     } else {
       const tpl = input.templateId ? await db.template.findUnique({ where: { id: input.templateId } }) : await db.template.findFirst({ orderBy: { createdAt: "asc" } });
-      body = tpl?.body ?? "Namaste {name} ji, {bank} {card} apply karne ka link: {link}\n— {agent}";
+      body = tpl?.body ?? "Hi {name}, here is the link to apply for the {bank} {card}: {link}\n— {agent}";
     }
     return { message: renderTemplate(body, vars), link: url, ai };
   });
@@ -350,7 +350,7 @@ export async function sendLinkAction(raw: z.input<typeof sendSchema>) {
     const user = await actionUser();
     const input = sendSchema.parse(raw);
     const lead = await mustLead(user, input.leadId);
-    if (lead.dnc) throw new Error("Ye customer Do-Not-Call list mein hai");
+    if (lead.dnc) throw new Error("This customer is on the Do-Not-Call list");
     const { product, url } = await resolveLink(user, lead, input.productId);
     const owner = lead.assignedToId ?? user.id;
     const existing = await db.sale.findFirst({ where: { leadId: lead.id, productId: product.id } });
@@ -360,7 +360,7 @@ export async function sendLinkAction(raw: z.input<typeof sendSchema>) {
     } else {
       ops.push(db.sale.create({ data: { leadId: lead.id, productId: product.id, userId: owner, status: "LINK_SENT", channel: input.channel } }));
     }
-    ops.push(db.activity.create({ data: { leadId: lead.id, userId: user.id, type: "LINK", note: `${product.bank} ${product.name} ka GroMo link ${input.channel === "WHATSAPP" ? "WhatsApp par bheja" : "copy kiya"}` } }));
+    ops.push(db.activity.create({ data: { leadId: lead.id, userId: user.id, type: "LINK", note: `GroMo link for ${product.bank} ${product.name} ${input.channel === "WHATSAPP" ? "sent on WhatsApp" : "copied"}` } }));
     const idx = FUNNEL.indexOf(lead.status as LeadStatus);
     if (idx >= 0 && idx < FUNNEL.indexOf("LINK_SENT")) {
       ops.push(db.lead.update({ where: { id: lead.id }, data: { status: "LINK_SENT", lastContactAt: new Date() } }));
@@ -373,5 +373,5 @@ export async function sendLinkAction(raw: z.input<typeof sendSchema>) {
     refresh(lead.id);
     revalidatePath("/sales");
     return { dialUrl: `/api/leads/${lead.id}/dial?via=wa&text=${encodeURIComponent(input.message)}`, link: url };
-  }, "Link record ho gaya");
+  }, "Link recorded");
 }

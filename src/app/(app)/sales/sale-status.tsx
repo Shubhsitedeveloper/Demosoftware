@@ -35,7 +35,7 @@ export function SaleStatusControl({
         status: value,
         earning: canEditEarning && value === "APPROVED" ? Math.max(0, Math.round(Number(amount) || 0)) : undefined,
       });
-      if (res.ok) toast.success(res.message ?? "Update ho gaya");
+      if (res.ok) toast.success(res.message ?? "Status updated");
       else {
         toast.error(res.error);
         setValue(status);
@@ -48,9 +48,9 @@ export function SaleStatusControl({
         aria-label="Sale status"
         value={value}
         onChange={(e) => setValue(e.target.value as SaleStatus)}
-        className="h-9 w-[132px] text-[13px]"
+        className="h-10 w-[132px] text-[13px]"
         disabled={pending || (!canDecide && (status === "APPROVED" || status === "REJECTED"))}
-        title={!canDecide ? "Approve/Reject GroMo report ya Team Leader se update hota hai" : undefined}
+        title={!canDecide ? "Approval and rejection are set by a team leader or the GroMo report" : undefined}
       >
         {SALE_STATUSES.filter((s) => canDecide || s === status || s === "LINK_SENT" || s === "APPLIED").map((s) => (
           <option key={s} value={s}>
@@ -66,13 +66,13 @@ export function SaleStatusControl({
             inputMode="numeric"
             value={amount}
             onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))}
-            className="tnum h-9 w-24 pl-6 text-[13px]"
+            className="tnum h-10 w-24 pl-6 text-[13px]"
           />
         </div>
       )}
       {dirty && (
-        <Button size="sm" onClick={save} loading={pending} aria-label="Save status">
-          {!pending && <Check className="h-3.5 w-3.5" />} Save
+        <Button size="md" onClick={save} loading={pending} aria-label="Save status">
+          {!pending && <Check className="h-3.5 w-3.5" aria-hidden />} Save
         </Button>
       )}
     </div>

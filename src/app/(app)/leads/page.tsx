@@ -72,7 +72,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     <div className="animate-in">
       <PageHeader
         title="Leads"
-        description={`${formatNum(total)} leads${user.role === "AGENT" ? " aapke paas" : ""}`}
+        description={`${formatNum(total)} leads${user.role === "AGENT" ? " assigned to you" : ""}`}
         actions={
           <>
             {canExport(user) && (
@@ -94,9 +94,9 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
         <div className="rounded-2xl border border-border bg-surface">
           <EmptyState
             icon={Users}
-            title="Koi lead nahi mili"
-            description={sp.q || sp.status || sp.score || sp.agent || sp.source ? "Filters badal kar dekhein." : "Pehla lead add karein ya Excel/CSV se import karein."}
-            action={<Link href="/leads/import" className={buttonClass("primary", "md")}><Upload className="h-4 w-4" aria-hidden /> Leads import karein</Link>}
+            title="No leads found"
+            description={sp.q || sp.status || sp.score || sp.agent || sp.source ? "Try changing the filters." : "Add your first lead or import from Excel/CSV."}
+            action={<Link href="/leads/import" className={buttonClass("primary", "md")}><Upload className="h-4 w-4" aria-hidden /> Import leads</Link>}
           />
         </div>
       ) : (
@@ -104,10 +104,10 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       )}
       {pages > 1 && (
         <nav className="mt-4 flex items-center justify-between gap-2" aria-label="Pages">
-          <p className="tnum text-sm text-fg-muted">Page {page} / {pages}</p>
+          <p className="tnum text-sm text-fg-muted">Page {page} of {pages}</p>
           <div className="flex gap-2">
-            {page > 1 ? <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>← Pichhla</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>← Pichhla</span>}
-            {page < pages ? <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Agla →</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>Agla →</span>}
+            {page > 1 ? <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>← Previous</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>← Previous</span>}
+            {page < pages ? <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Next →</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>Next →</span>}
           </div>
         </nav>
       )}

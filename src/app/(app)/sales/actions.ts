@@ -26,13 +26,13 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
       where: { AND: [{ id: data.saleId }, scope] },
       include: { product: true, user: { select: { payoutShare: true } } },
     });
-    if (!sale) throw new Error("Sale nahi mili");
+    if (!sale) throw new Error("Sale not found");
 
     // Agents may move a sale through LINK_SENT/APPLIED only; approval/rejection (which credits a payout)
     // comes from a manager or the GroMo report import.
     const decided = (s: string) => s === "APPROVED" || s === "REJECTED";
     if (user.role === "AGENT" && data.status !== sale.status && (decided(data.status) || decided(sale.status))) {
-      throw new Error("Approve/reject Team Leader ya GroMo report se hi hoga");
+      throw new Error("Only a team leader or the GroMo report can approve or reject a sale");
     }
     // Nobody but Admin can set a custom earning on their own sale.
     const canEditEarning = user.role === "ADMIN" || (user.role === "TEAM_LEADER" && sale.userId !== user.id);
@@ -45,9 +45,9 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     // GroMo report import matches sales by reference, so a reference must never be claimable by another sale.
     let reference: string | undefined;
     if (data.reference && data.reference !== sale.reference) {
-      if (user.role === "AGENT" && sale.reference) throw new Error("Reference badalne ke liye Team Leader se kahein");
+      if (user.role === "AGENT" && sale.reference) throw new Error("Ask your team leader to change the reference");
       const clash = await db.sale.findFirst({ where: { OR: [{ reference: data.reference }, { id: data.reference }], NOT: { id: sale.id } }, select: { id: true } });
-      if (clash) throw new Error("Ye reference kisi aur sale ka hai");
+      if (clash) throw new Error("This reference already belongs to another sale");
       reference = data.reference;
     }
     const agentPayout = Math.round((earning * sale.user.payoutShare) / 100);
@@ -74,5 +74,5 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     revalidatePath("/leaderboard");
     revalidatePath(`/leads/${sale.leadId}`);
     return { status: data.status, earning };
-  }, "Status update ho gaya");
+  }, "Status updated");
 }

@@ -40,13 +40,13 @@ export function CallButtons({ leadId, dnc, size = "lg" }: { leadId: string; dnc:
   if (dnc)
     return (
       <p className="flex items-center gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-sm text-danger">
-        <Ban className="h-4 w-4" /> Do-Not-Call: is customer ko call ya message na karein
+        <Ban className="h-4 w-4" /> Do-Not-Call: do not call or message this customer
       </p>
     );
   return (
     <div className="grid grid-cols-2 gap-2">
       <a href={`/api/leads/${leadId}/dial?via=tel`} className={buttonClass("success", size, "w-full")}>
-        <Phone className="h-4 w-4" /> Call karo
+        <Phone className="h-4 w-4" /> Call
       </a>
       <a href={`/api/leads/${leadId}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", size, "w-full")}>
         <MessageCircle className="h-4 w-4 text-success" /> WhatsApp
@@ -124,17 +124,17 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
             {lead.dnc && <Badge tone="danger">DNC</Badge>}
           </div>
         </div>
-        <Button size="icon" variant="ghost" onClick={() => setEdit(true)} aria-label="Profile edit karein"><Pencil className="h-4 w-4" /></Button>
+        <Button size="icon" variant="ghost" onClick={() => setEdit(true)} aria-label="Edit profile"><Pencil className="h-4 w-4" /></Button>
       </div>
       <div className="px-5"><CallButtons leadId={lead.id} dnc={lead.dnc} /></div>
       <div className="divide-y divide-border px-5 pt-3 pb-2">
         <Row icon={MapPin} label="City" value={lead.city} />
         <Row icon={IndianRupee} label="Income" value={lead.monthlyIncome != null ? `${formatINR(lead.monthlyIncome)}/mo` : null} />
-        <Row icon={Briefcase} label="Kaam" value={lead.employment ? EMPLOYMENT_LABEL[lead.employment as Employment] ?? lead.employment : null} />
+        <Row icon={Briefcase} label="Employment" value={lead.employment ? EMPLOYMENT_LABEL[lead.employment as Employment] ?? lead.employment : null} />
         <Row icon={Gauge} label="CIBIL" value={lead.cibil} />
         <Row icon={UserRound} label="Age" value={lead.age} />
         <Row icon={Tag} label="Source" value={lead.source} />
-        <Row icon={ShieldCheck} label="Consent" value={lead.consent ? <span className="text-success">Haan · {formatDate(lead.consentAt)}</span> : <span className="text-warning">Nahi liya</span>} />
+        <Row icon={ShieldCheck} label="Consent" value={lead.consent ? <span className="text-success">Given · {formatDate(lead.consentAt)}</span> : <span className="text-warning">Not captured</span>} />
       </div>
       <div className="space-y-3 border-t border-border bg-surface-2/50 px-5 py-4">
         {canManage ? (
@@ -154,23 +154,23 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
             onClick={() => dnc(!lead.dnc)}
             className="cursor-pointer text-[13px] font-medium text-danger hover:underline disabled:opacity-50"
           >
-            {lead.dnc ? "Do-Not-Call se hatayein" : "Do-Not-Call mein daalein"}
+            {lead.dnc ? "Remove from Do-Not-Call" : "Add to Do-Not-Call"}
           </button>
         )}
-        <p className="text-xs text-fg-subtle">Lead aaya: {formatDate(lead.createdAt, true)}</p>
+        <p className="text-xs text-fg-subtle">Lead added: {formatDate(lead.createdAt, true)}</p>
       </div>
 
       <Dialog
         open={edit}
         onClose={() => setEdit(false)}
-        title="Profile edit karein"
-        description="Sahi jaankari se card suggestion aur score behtar hote hain"
+        title="Edit profile"
+        description="Accurate details improve card suggestions and the lead score"
       >
         <form action={save} className="grid grid-cols-2 gap-3">
-          <Field label="Naam" htmlFor="pf-name" className="col-span-2"><Input id="pf-name" name="name" defaultValue={lead.name} required /></Field>
+          <Field label="Name" htmlFor="pf-name" className="col-span-2"><Input id="pf-name" name="name" defaultValue={lead.name} required /></Field>
           <Field label="City" htmlFor="pf-city"><Input id="pf-city" name="city" defaultValue={lead.city ?? ""} /></Field>
           <Field label="Monthly income (₹)" htmlFor="pf-inc"><Input id="pf-inc" name="monthlyIncome" inputMode="numeric" defaultValue={lead.monthlyIncome ?? ""} /></Field>
-          <Field label="Kaam" htmlFor="pf-emp">
+          <Field label="Employment" htmlFor="pf-emp">
             <Select id="pf-emp" name="employment" defaultValue={lead.employment ?? ""}>
               <option value="">—</option>
               {EMPLOYMENT.map((e) => <option key={e} value={e}>{EMPLOYMENT_LABEL[e]}</option>)}
@@ -181,12 +181,12 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
           <Field label="Existing cards" htmlFor="pf-ec"><Input id="pf-ec" name="existingCards" inputMode="numeric" defaultValue={lead.existingCards ?? ""} /></Field>
           <label className="col-span-2 flex items-start gap-2.5 rounded-xl border border-border p-3 text-[13px]">
             <input type="checkbox" name="consent" defaultChecked={lead.consent} className="mt-0.5 h-4 w-4 accent-[var(--primary)]" />
-            <span>Customer ne call/WhatsApp aur data use ke liye consent diya hai (DPDP Act)</span>
+            <span>Customer has consented to calls, WhatsApp messages and use of their data (DPDP Act)</span>
           </label>
           {error && <p className="col-span-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{error}</p>}
           <div className="col-span-2 flex justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" onClick={() => setEdit(false)}>Cancel</Button>
-            <Button type="submit" loading={pending}>Save karein</Button>
+            <Button type="submit" loading={pending}>Save profile</Button>
           </div>
         </form>
       </Dialog>

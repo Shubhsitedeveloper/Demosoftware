@@ -17,20 +17,20 @@ type Opt = { id: string; label: string };
 const TABS = [
   { id: "objection", label: "Objection help", icon: MessageCircleQuestion },
   { id: "script", label: "Call script", icon: ScrollText },
-  { id: "data", label: "Data se poocho", icon: BarChart3 },
+  { id: "data", label: "Ask your data", icon: BarChart3 },
   { id: "coach", label: "Coaching", icon: GraduationCap },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
-const CHIPS = ["Annual fee zyada hai", "CIBIL kam hai", "Pehle se card hai", "Baad mein call karo", "Online fraud ka darr", "Documents nahi hain"];
-const LANGS = ["Hinglish", "Hindi", "English"];
+const CHIPS = ["Annual fee is too high", "My CIBIL is low", "I already have a card", "Call me later", "Worried about online fraud", "I don't have documents"];
+const LANGS = ["English", "Hinglish", "Hindi"];
 
 function copy(text: string) {
-  navigator.clipboard.writeText(text).then(() => toast.success("Copy ho gaya"), () => toast.error("Copy nahi hua"));
+  navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Could not copy"));
 }
 
 function SourceTag({ ai }: { ai: boolean }) {
   return ai ? (
-    <Badge tone="accent"><Sparkles className="h-3 w-3" aria-hidden /> AI</Badge>
+    <Badge tone="info"><Sparkles className="h-3 w-3" aria-hidden /> AI</Badge>
   ) : (
     <Badge tone="neutral">Built-in suggestion</Badge>
   );
@@ -39,14 +39,14 @@ function SourceTag({ ai }: { ai: boolean }) {
 function Privacy() {
   return (
     <p className="mt-4 flex items-center gap-1.5 text-xs text-fg-subtle">
-      <Lock className="h-3.5 w-3.5" aria-hidden /> AI ko customer ka phone number, PAN ya naam nahi bheja jaata.
+      <Lock className="h-3.5 w-3.5" aria-hidden /> Phone numbers, PAN and customer names are never sent to the AI.
     </p>
   );
 }
 
 function Loading() {
   return (
-    <div className="space-y-2" aria-busy="true" aria-label="AI soch raha hai">
+    <div className="space-y-2" aria-busy="true" aria-label="AI is thinking">
       <div className="skeleton h-4 w-3/4" />
       <div className="skeleton h-4 w-full" />
       <div className="skeleton h-4 w-2/3" />
@@ -100,7 +100,7 @@ function Panel({ form, result }: { form: ReactNode; result: ReactNode }) {
 function ObjectionTab({ cards }: { cards: Opt[] }) {
   const [text, setText] = useState("");
   const [productId, setProductId] = useState("");
-  const [language, setLanguage] = useState("Hinglish");
+  const [language, setLanguage] = useState("English");
   const [res, setRes] = useState<{ reply: string; tips: string[]; ai: boolean } | null>(null);
   const [pending, start] = useTransition();
   const ask = (objection = text) =>
@@ -113,12 +113,12 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
     <Panel
       form={
         <form onSubmit={(e) => { e.preventDefault(); ask(); }} className="space-y-4">
-          <Field label="Customer ne kya bola?" htmlFor="obj">
-            <Textarea id="obj" value={text} onChange={(e) => setText(e.target.value)} placeholder='Jaise "fee bahut zyada hai, free wala nahi hai kya?"' maxLength={500} />
+          <Field label="What did the customer say?" htmlFor="obj">
+            <Textarea id="obj" value={text} onChange={(e) => setText(e.target.value)} placeholder='For example: "The fee is too high. Is there a free card?"' maxLength={500} />
           </Field>
           <div className="flex flex-wrap gap-2">
             {CHIPS.map((c) => (
-              <button key={c} type="button" onClick={() => { setText(c); ask(c); }} className="cursor-pointer rounded-full bg-surface-2 px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
+              <button key={c} type="button" onClick={() => { setText(c); ask(c); }} className="cursor-pointer rounded-full bg-surface-2 px-3.5 py-2.5 text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
                 {c}
               </button>
             ))}
@@ -126,18 +126,18 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
           <div className="grid grid-cols-2 gap-3">
             <Field label="Card (optional)" htmlFor="obj-card">
               <Select id="obj-card" value={productId} onChange={(e) => setProductId(e.target.value)}>
-                <option value="">Koi bhi</option>
+                <option value="">Any card</option>
                 {cards.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </Select>
             </Field>
-            <Field label="Bhasha" htmlFor="obj-lang">
+            <Field label="Language" htmlFor="obj-lang">
               <Select id="obj-lang" value={language} onChange={(e) => setLanguage(e.target.value)}>
                 {LANGS.map((l) => <option key={l}>{l}</option>)}
               </Select>
             </Field>
           </div>
           <Button type="submit" className="w-full" loading={pending} disabled={text.trim().length < 2}>
-            <Sparkles className="h-4 w-4" aria-hidden /> Jawab batao
+            <Sparkles className="h-4 w-4" aria-hidden /> Get reply
           </Button>
           <Privacy />
         </form>
@@ -146,11 +146,11 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
         pending ? <Loading /> : res ? (
           <div className="animate-in space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Ye bolo</h3>
+              <h3 className="text-sm font-semibold">Say this</h3>
               <SourceTag ai={res.ai} />
             </div>
             <blockquote className="rounded-xl border-l-4 border-primary bg-primary-soft/60 px-4 py-3 text-[15px] leading-relaxed">{res.reply}</blockquote>
-            <Button variant="outline" size="sm" onClick={() => copy(res.reply)}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy</Button>
+            <Button variant="outline" size="sm" onClick={() => copy(res.reply)}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy reply</Button>
             {res.tips.length > 0 && (
               <div>
                 <h4 className="mb-2 text-xs font-medium tracking-wide text-fg-subtle uppercase">Tips</h4>
@@ -159,7 +159,7 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
             )}
           </div>
         ) : (
-          <Empty text="Customer ki baat likho ya upar se koi chip chuno. Jawab yahan aayega, live call mein padhne layak." />
+          <Empty text="Type what the customer said, or pick a common objection. The reply appears here, short enough to read during a live call." />
         )
       }
     />
@@ -188,7 +188,7 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
       setRes({ ...r.data.result, ai: r.data.ai });
     });
   const asText = (s: Script) =>
-    [`OPENING: ${s.opening}`, `SAWAL:\n- ${s.discovery.join("\n- ")}`, `PITCH: ${s.pitch}`, `CLOSE: ${s.close}`, ...s.objections.map((o) => `"${o.objection}" → ${o.reply}`)].join("\n\n");
+    [`OPENING: ${s.opening}`, `QUESTIONS:\n- ${s.discovery.join("\n- ")}`, `PITCH: ${s.pitch}`, `CLOSE: ${s.close}`, ...s.objections.map((o) => `"${o.objection}" → ${o.reply}`)].join("\n\n");
   return (
     <Panel
       form={
@@ -200,21 +200,21 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
             <Field label="Age" htmlFor="s-age"><Input id="s-age" name="age" type="number" inputMode="numeric" min={18} max={80} placeholder="30" /></Field>
             <Field label="Employment" htmlFor="s-emp">
               <Select id="s-emp" name="employment" defaultValue="">
-                <option value="">Pata nahi</option>
+                <option value="">Not known</option>
                 {EMPLOYMENT.map((e) => <option key={e} value={e}>{EMPLOYMENT_LABEL[e]}</option>)}
               </Select>
             </Field>
-            <Field label="Bhasha" htmlFor="s-lang">
-              <Select id="s-lang" name="language" defaultValue="Hinglish">{LANGS.map((l) => <option key={l}>{l}</option>)}</Select>
+            <Field label="Language" htmlFor="s-lang">
+              <Select id="s-lang" name="language" defaultValue="English">{LANGS.map((l) => <option key={l}>{l}</option>)}</Select>
             </Field>
           </div>
           <Field label="Card" htmlFor="s-card">
             <Select id="s-card" name="productId" defaultValue="">
-              <option value="">Customer ko chunne mein madad karo</option>
+              <option value="">Help the customer choose</option>
               {cards.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </Select>
           </Field>
-          <Button type="submit" className="w-full" loading={pending}><ScrollText className="h-4 w-4" aria-hidden /> Script banao</Button>
+          <Button type="submit" className="w-full" loading={pending}><ScrollText className="h-4 w-4" aria-hidden /> Create script</Button>
           <Privacy />
         </form>
       }
@@ -225,18 +225,18 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
               <h3 className="font-semibold">Call script</h3>
               <div className="flex items-center gap-2">
                 <SourceTag ai={res.ai} />
-                <Button variant="outline" size="sm" onClick={() => copy(asText(res))}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy</Button>
+                <Button variant="outline" size="sm" onClick={() => copy(asText(res))}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy script</Button>
               </div>
             </div>
-            <Step n={1} title="Shuruaat">{res.opening}</Step>
-            <Step n={2} title="Sawal poochho">
+            <Step n={1} title="Opening">{res.opening}</Step>
+            <Step n={2} title="Questions to ask">
               <ul className="list-disc space-y-1 pl-5">{res.discovery.map((q) => <li key={q}>{q}</li>)}</ul>
             </Step>
             <Step n={3} title="Pitch">{res.pitch}</Step>
             <Step n={4} title="Close">{res.close}</Step>
             {res.objections.length > 0 && (
               <div>
-                <h4 className="mb-2 text-xs font-medium tracking-wide text-fg-subtle uppercase">Agar customer bole…</h4>
+                <h4 className="mb-2 text-xs font-medium tracking-wide text-fg-subtle uppercase">If the customer says</h4>
                 <ul className="space-y-2">
                   {res.objections.map((o) => (
                     <li key={o.objection} className="rounded-xl bg-surface-2 px-3 py-2.5">
@@ -249,7 +249,7 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
             )}
           </div>
         ) : (
-          <Empty text="Customer ki jaankari bharo (jo pata ho). AI aapke liye poori call ki script banayega." />
+          <Empty text="Fill in what you know about the customer. You get a full call script built for that profile." />
         )
       }
     />
@@ -276,8 +276,8 @@ function DataTab({ role }: { role: string }) {
   const [pending, start] = useTransition();
   const suggestions =
     role === "AGENT"
-      ? ["Mera approval rate kitna hai?", "Kaunse card mein meri sabse zyada kamaai hui?", "Mujhe kis cheez par focus karna chahiye?"]
-      : ["Is mahine kis agent ne sabse zyada kamaya?", "Kaunsa card sabse zyada approve hua?", "Kis source ke leads sabse achhe hain?", "Kis agent ka conversion sabse kam hai?"];
+      ? ["What is my approval rate?", "Which card earned me the most?", "What should I focus on?"]
+      : ["Which agent earned the most this month?", "Which card got the most approvals?", "Which lead source performs best?", "Which agent has the lowest conversion?"];
   const ask = (question = q) =>
     start(async () => {
       const r = await askDataAction({ question });
@@ -288,17 +288,17 @@ function DataTab({ role }: { role: string }) {
     <Panel
       form={
         <form onSubmit={(e) => { e.preventDefault(); ask(); }} className="space-y-4">
-          <Field label="Apne data se sawal poochho" htmlFor="dq" hint="Pichhle 30 din ka data, sirf jo aap dekh sakte ho">
-            <Textarea id="dq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Is hafte kis agent ne sabse zyada links bheje?" maxLength={400} />
+          <Field label="Ask a question about your data" htmlFor="dq" hint="Covers the last 30 days, limited to data you are allowed to see">
+            <Textarea id="dq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Which agent sent the most links this week?" maxLength={400} />
           </Field>
           <div className="flex flex-wrap gap-2">
             {suggestions.map((s) => (
-              <button key={s} type="button" onClick={() => { setQ(s); ask(s); }} className="cursor-pointer rounded-full bg-surface-2 px-3 py-1.5 text-left text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
+              <button key={s} type="button" onClick={() => { setQ(s); ask(s); }} className="cursor-pointer rounded-full bg-surface-2 px-3.5 py-2.5 text-left text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
                 {s}
               </button>
             ))}
           </div>
-          <Button type="submit" className="w-full" loading={pending} disabled={q.trim().length < 3}><BarChart3 className="h-4 w-4" aria-hidden /> Poochho</Button>
+          <Button type="submit" className="w-full" loading={pending} disabled={q.trim().length < 3}><BarChart3 className="h-4 w-4" aria-hidden /> Ask question</Button>
           <Privacy />
         </form>
       }
@@ -307,15 +307,15 @@ function DataTab({ role }: { role: string }) {
           <div className="animate-in space-y-4">
             {res.answer ? (
               <>
-                <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Jawab</h3><SourceTag ai /></div>
+                <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Answer</h3><SourceTag ai /></div>
                 <p className="text-[15px] leading-relaxed whitespace-pre-line">{res.answer}</p>
               </>
             ) : (
-              <p className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">AI abhi uplabdh nahi hai. Neeche pichhle 30 din ke main numbers hain.</p>
+              <p className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">AI is not available right now. The key numbers for the last 30 days are below.</p>
             )}
             <div className="-mx-5">
               <Table>
-                <thead><tr><th>Agent</th><th className="text-right!">Calls</th><th className="text-right!">Links</th><th className="text-right!">Approved</th><th className="text-right!">Kamaai</th></tr></thead>
+                <thead><tr><th>Agent</th><th className="text-right!">Calls</th><th className="text-right!">Links</th><th className="text-right!">Approved</th><th className="text-right!">Earnings</th></tr></thead>
                 <tbody>
                   {res.stats.agents.map((a) => (
                     <tr key={a.id}><td className="font-medium">{a.agent}</td><td className="tnum text-right">{a.calls}</td><td className="tnum text-right">{a.linksSent}</td><td className="tnum text-right">{a.approved}</td><td className="tnum text-right">{formatINR(a.earning)}</td></tr>
@@ -326,7 +326,7 @@ function DataTab({ role }: { role: string }) {
             </div>
           </div>
         ) : (
-          <Empty text="Jaise: “Kaunsa card sabse zyada approve hua?” — AI aapke apne numbers se jawab dega." />
+          <Empty text="Try “Which card got the most approvals?” The answer comes from your own numbers." />
         )
       }
     />
@@ -345,25 +345,25 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
       if (!r.ok) return void toast.error(r.error);
       setRes({ ...r.data.result, ai: r.data.ai, me: r.data.me, avg: r.data.avg });
     });
-  const rows: [string, string][] = [["calls", "Calls"], ["connected", "Connected"], ["linksSent", "Links sent"], ["approved", "Approved"], ["earning", "Kamaai"]];
+  const rows: [string, string][] = [["calls", "Calls"], ["connected", "Connected"], ["linksSent", "Links sent"], ["approved", "Approved"], ["earning", "Earnings"]];
   return (
     <Panel
       form={
         <div className="space-y-4">
           {me.role !== "AGENT" ? (
-            <Field label="Agent chuno" htmlFor="c-agent">
+            <Field label="Choose an agent" htmlFor="c-agent">
               <Select id="c-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
                 {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </Select>
             </Field>
           ) : (
-            <p className="text-sm text-fg-muted">Pichhle 30 din ke aapke kaam ko team average se compare karke AI batayega kahan sudhaar ho sakta hai.</p>
+            <p className="text-sm text-fg-muted">Compares your last 30 days with the team average and shows where you can improve.</p>
           )}
-          <Button className="w-full" onClick={go} loading={pending}><GraduationCap className="h-4 w-4" aria-hidden /> Coaching lo</Button>
+          <Button className="w-full" onClick={go} loading={pending}><GraduationCap className="h-4 w-4" aria-hidden /> Get coaching</Button>
           {res && (
             <div className="-mx-5">
               <Table>
-                <thead><tr><th>Pichhle 30 din</th><th className="text-right!">{me.role === "AGENT" ? "Aap" : "Agent"}</th><th className="text-right!">Team avg</th></tr></thead>
+                <thead><tr><th>Last 30 days</th><th className="text-right!">{me.role === "AGENT" ? "You" : "Agent"}</th><th className="text-right!">Team avg</th></tr></thead>
                 <tbody>
                   {rows.map(([k, l]) => (
                     <tr key={k}><td>{l}</td><td className="tnum text-right font-medium">{k === "earning" ? formatINR(res.me[k]) : res.me[k]}</td><td className="tnum text-right text-fg-muted">{k === "earning" ? formatINR(res.avg[k]) : res.avg[k]}</td></tr>
@@ -384,18 +384,18 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
             </div>
             {res.strengths.length > 0 && (
               <div>
-                <h4 className="mb-2 text-xs font-medium tracking-wide text-success uppercase">Achha chal raha hai</h4>
+                <h4 className="mb-2 text-xs font-medium tracking-wide text-success uppercase">Going well</h4>
                 <ul className="space-y-1.5">{res.strengths.map((s) => <li key={s} className="rounded-xl bg-success-soft px-3 py-2 text-fg">{s}</li>)}</ul>
               </div>
             )}
             {res.improve.length > 0 && (
               <div>
-                <h4 className="mb-2 text-xs font-medium tracking-wide text-warning uppercase">Yahan sudhaar karo</h4>
+                <h4 className="mb-2 text-xs font-medium tracking-wide text-warning uppercase">Improve here</h4>
                 <ul className="space-y-2">
                   {res.improve.map((i) => (
                     <li key={i.issue} className="rounded-xl border border-border px-3 py-2.5">
                       <p className="font-medium">{i.issue}</p>
-                      <p className="mt-1 text-fg-muted">→ {i.action}</p>
+                      <p className="mt-1 text-fg-muted">{i.action}</p>
                     </li>
                   ))}
                 </ul>
@@ -403,7 +403,7 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
             )}
           </div>
         ) : (
-          <Empty text="Coaching lo dabao — numbers ke hisaab se specific tips milenge." />
+          <Empty text="Select “Get coaching” for specific tips based on the numbers." />
         )
       }
     />

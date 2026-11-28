@@ -15,10 +15,10 @@ import { formatINR, formatNum } from "@/lib/format";
 import { applyReport, previewReport, type Preview, type ReportRow } from "./actions";
 
 const FIELDS = [
-  { key: "reference", label: "GroMo reference / Application ID", hint: "Sabse pakka match", patterns: [/ref/, /application/, /app.?id/, /lead.?id/, /order/, /txn/, /^id$/] },
-  { key: "phone", label: "Customer mobile", hint: "Reference na ho to isse match", patterns: [/mobile/, /phone/, /contact/, /number/, /msisdn/] },
+  { key: "reference", label: "GroMo reference / Application ID", hint: "Most reliable match", patterns: [/ref/, /application/, /app.?id/, /lead.?id/, /order/, /txn/, /^id$/] },
+  { key: "phone", label: "Customer mobile", hint: "Used when there is no reference", patterns: [/mobile/, /phone/, /contact/, /number/, /msisdn/] },
   { key: "status", label: "Status", hint: "Approved / Rejected / Pending", patterns: [/status/, /stage/, /result/, /state/] },
-  { key: "payout", label: "Payout amount", hint: "Optional — nahi to card ka commission", patterns: [/payout/, /earning/, /commission/, /amount/, /incentive/] },
+  { key: "payout", label: "Payout amount", hint: "Optional. Defaults to the card commission", patterns: [/payout/, /earning/, /commission/, /amount/, /incentive/] },
   { key: "product", label: "Card / product name", hint: "Optional", patterns: [/product/, /card/, /offer/, /plan/, /scheme/] },
   { key: "date", label: "Date", hint: "Optional", patterns: [/date/, /time/, /updated/, /created/] },
 ] as const;
@@ -46,7 +46,7 @@ export function ReportImport() {
   const [pending, start] = useTransition();
 
   const onFile = (file: File) => {
-    if (file.size > 5 * 1024 * 1024) return toast.error("File 5 MB se chhoti honi chahiye");
+    if (file.size > 5 * 1024 * 1024) return toast.error("File must be smaller than 5 MB");
     setFileName(file.name);
     setPreview(null);
     setDone(null);
@@ -56,12 +56,12 @@ export function ReportImport() {
       transformHeader: (h) => h.trim(),
       complete: (res) => {
         const hs = (res.meta.fields ?? []).filter(Boolean);
-        if (!hs.length || !res.data.length) return toast.error("File mein data nahi mila. CSV format check karein.");
+        if (!hs.length || !res.data.length) return toast.error("No data found in the file. Check that it is a CSV.");
         setHeaders(hs);
         setData(res.data);
         setMap(autoDetect(hs));
       },
-      error: () => toast.error("File padh nahi paaye"),
+      error: () => toast.error("Could not read the file"),
     });
   };
 
@@ -89,7 +89,7 @@ export function ReportImport() {
       const res = await applyReport(rows);
       if (!res.ok) return void toast.error(res.error);
       setDone(res.data);
-      toast.success(`${res.data.changed} sales update ho gayi`);
+      toast.success(`${res.data.changed} sales updated`);
     });
 
   const reset = () => {
@@ -106,13 +106,13 @@ export function ReportImport() {
       <Card className="animate-in">
         <CardBody className="flex flex-col items-center py-12 text-center">
           <span className="mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-success-soft text-success"><CheckCircle2 className="h-7 w-7" /></span>
-          <h2 className="text-lg font-semibold">Report apply ho gayi</h2>
+          <h2 className="text-lg font-semibold">Report applied</h2>
           <p className="mt-1 text-sm text-fg-muted">
-            {formatNum(done.matched)} rows match hui, {formatNum(done.changed)} sales ka status badla, {formatNum(done.unmatched)} rows match nahi hui.
+            {formatNum(done.matched)} rows matched, {formatNum(done.changed)} sales updated, {formatNum(done.unmatched)} rows not matched.
           </p>
           <div className="mt-6 flex gap-2">
-            <Link href="/sales" className={buttonClass("primary")}>Sales dekhein</Link>
-            <Button variant="outline" onClick={reset}>Aur file upload karein</Button>
+            <Link href="/sales" className={buttonClass("primary")}>View sales</Link>
+            <Button variant="outline" onClick={reset}>Upload another file</Button>
           </div>
         </CardBody>
       </Card>
@@ -121,7 +121,7 @@ export function ReportImport() {
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader title="1. GroMo report chunein" description="GroMo partner app/dashboard se leads ya earnings report CSV mein download karke yahan daalein." />
+        <CardHeader title="1. Choose the GroMo report" description="Download the leads or earnings report as a CSV from the GroMo partner app or dashboard, then add it here." />
         <CardBody>
           <label
             className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border-strong bg-surface-2/50 px-6 py-10 text-center transition-colors hover:border-primary hover:bg-primary-soft/40"
@@ -135,8 +135,8 @@ export function ReportImport() {
             <span className="grid h-11 w-11 place-items-center rounded-xl bg-primary-soft text-primary">
               {fileName ? <FileSpreadsheet className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
             </span>
-            <span className="font-medium">{fileName || "CSV file yahan chhodein ya click karein"}</span>
-            <span className="text-xs text-fg-subtle">{fileName ? `${formatNum(data.length)} rows mili` : ".csv · 5 MB tak · 5000 rows tak"}</span>
+            <span className="font-medium">{fileName || "Drop a CSV file here or click to browse"}</span>
+            <span className="text-xs text-fg-subtle">{fileName ? `${formatNum(data.length)} rows found` : ".csv · up to 5 MB · up to 5,000 rows"}</span>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
         </CardBody>
@@ -144,13 +144,13 @@ export function ReportImport() {
 
       {headers.length > 0 && (
         <Card className="animate-in">
-          <CardHeader title="2. Columns milayein" description="Humne khud detect kiye hain. Galat ho to badal dein." />
+          <CardHeader title="2. Match the columns" description="We detected these automatically. Change any that look wrong." />
           <CardBody className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {FIELDS.map((f) => (
                 <Field key={f.key} label={f.label} hint={f.hint} htmlFor={`map-${f.key}`}>
                   <Select id={`map-${f.key}`} value={map[f.key]} onChange={(e) => { setMap({ ...map, [f.key]: e.target.value }); setPreview(null); }}>
-                    <option value="">— Nahi hai —</option>
+                    <option value="">— Not in file —</option>
                     {headers.map((h) => (
                       <option key={h} value={h}>{h}</option>
                     ))}
@@ -160,12 +160,12 @@ export function ReportImport() {
             </div>
             {!canPreview && (
               <p className="flex items-center gap-2 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning">
-                <AlertTriangle className="h-4 w-4 shrink-0" /> Status column aur (reference ya mobile) mein se ek zaroori hai.
+                <AlertTriangle className="h-4 w-4 shrink-0" /> Map the status column and either the reference or the mobile column.
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              <Button onClick={doPreview} disabled={!canPreview} loading={pending && !preview}>Preview dekhein</Button>
-              <Button variant="ghost" onClick={reset}><RefreshCw className="h-4 w-4" /> Dusri file</Button>
+              <Button onClick={doPreview} disabled={!canPreview} loading={pending && !preview}>Preview matches</Button>
+              <Button variant="ghost" onClick={reset}><RefreshCw className="h-4 w-4" aria-hidden /> Choose another file</Button>
             </div>
           </CardBody>
         </Card>
@@ -174,15 +174,15 @@ export function ReportImport() {
       {preview && (
         <Card className="animate-in">
           <CardHeader
-            title="3. Check karke apply karein"
-            description="Apply karne par matched sales ka status aur earning update hoga."
-            action={<Button onClick={doApply} loading={pending} disabled={!preview.matched.length}>Apply ({formatNum(preview.matched.length)})</Button>}
+            title="3. Review and apply"
+            description="Applying updates the status and earnings of every matched sale."
+            action={<Button onClick={doApply} loading={pending} disabled={!preview.matched.length}>Apply {formatNum(preview.matched.length)} updates</Button>}
           />
           <CardBody className="space-y-5">
             <div className="grid grid-cols-3 gap-3">
               <Stat label="Total rows" value={formatNum(preview.total)} />
-              <Stat label="Match hui" value={formatNum(preview.matched.length)} tone="success" />
-              <Stat label="Match nahi hui" value={formatNum(preview.unmatched.length)} tone="danger" />
+              <Stat label="Matched" value={formatNum(preview.matched.length)} tone="success" />
+              <Stat label="Not matched" value={formatNum(preview.unmatched.length)} tone="danger" />
             </div>
             {preview.matched.length > 0 && (
               <div className="overflow-hidden rounded-xl border border-border">
@@ -207,15 +207,15 @@ export function ReportImport() {
                     ))}
                   </tbody>
                 </Table>
-                {preview.matched.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-subtle">Pehli 200 rows dikh rahi hain</p>}
+                {preview.matched.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-subtle">Showing the first 200 rows</p>}
               </div>
             )}
             {preview.unmatched.length > 0 && (
               <div>
-                <h3 className="mb-2 text-sm font-semibold text-danger">Match nahi hui rows</h3>
+                <h3 className="mb-2 text-sm font-semibold text-danger">Rows not matched</h3>
                 <div className="overflow-hidden rounded-xl border border-border">
                   <Table>
-                    <thead className="bg-surface-2"><tr><th>Row</th><th>Reference</th><th>Mobile</th><th>Status</th><th>Kyun</th></tr></thead>
+                    <thead className="bg-surface-2"><tr><th>Row</th><th>Reference</th><th>Mobile</th><th>Status</th><th>Reason</th></tr></thead>
                     <tbody>
                       {preview.unmatched.slice(0, 200).map((u) => (
                         <tr key={u.row}>
@@ -235,7 +235,7 @@ export function ReportImport() {
         </Card>
       )}
 
-      <Link href="/sales" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" /> Sales par wapas</Link>
+      <Link href="/sales" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to sales</Link>
     </div>
   );
 }

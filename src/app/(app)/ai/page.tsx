@@ -5,7 +5,7 @@ import { visibleUserIds } from "@/lib/access";
 import { PageHeader } from "@/components/ui/misc";
 import { AiTabs } from "./ai-tabs";
 
-export const metadata = { title: "AI Sathi" };
+export const metadata = { title: "AI Assistant" };
 
 export default async function AiPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const user = await requireUser();
@@ -22,10 +22,10 @@ export default async function AiPage({ searchParams }: { searchParams: Promise<{
   const enabled = aiEnabled();
   return (
     <div className="animate-in">
-      <PageHeader title="AI Sathi" description="Call ke dauraan jawab, script, coaching aur apne data se sawal" />
+      <PageHeader title="AI Assistant" description="Objection replies, call scripts, coaching and answers from your own data" />
       {!enabled && user.role === "ADMIN" && (
         <p className="mb-4 rounded-xl bg-warning-soft px-4 py-3 text-sm text-warning" role="status">
-          AI off hai — server par <code className="font-mono">ANTHROPIC_API_KEY</code> set karein. Tab tak built-in suggestions dikh rahe hain.
+          AI is off. Add <code className="font-mono">GEMINI_API_KEY</code> to turn it on. Until then, built-in suggestions are used.
         </p>
       )}
       <AiTabs

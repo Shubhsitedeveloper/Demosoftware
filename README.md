@@ -13,7 +13,7 @@ Software for credit card selling agencies whose agents sell through **GroMo**. I
 | **Earnings** | GroMo payout per approval, agent share %, agency margin, monthly payout report, mark-paid, export |
 | **Leaderboard & targets** | Monthly targets (calls/day, sales, earning), ranking, progress bars |
 | **Dashboard** | Role-aware KPIs, 14-day trend, funnel, top cards, sources |
-| **AI Sathi** | Best card suggestion, hot/warm/cold lead score, objection help & call script (Hinglish/English/Hindi), WhatsApp message writer, call-note cleanup, ask-your-data, agent coaching |
+| **AI Assistant** | Best card suggestion, hot/warm/cold lead score, objection help & call script (English/Hinglish/Hindi), WhatsApp message writer, call-note cleanup, ask-your-data, agent coaching |
 | **Roles & security** | Admin / Team Leader / Agent with row-level access, masked numbers, admin-only export, audit log |
 
 ## Security
@@ -24,7 +24,7 @@ Software for credit card selling agencies whose agents sell through **GroMo**. I
 - Sessions: random 256-bit tokens, stored hashed, httpOnly + SameSite cookie, 7-day expiry, revocable ("logout other devices").
 - Strict security headers (CSP, HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy).
 - Every server action validates input (zod) and checks role + data scope on the server.
-- AI never receives phone numbers, PAN, Aadhaar, emails or names; free text is scrubbed before sending.
+- AI never receives phone numbers, PAN, Aadhaar, emails or customer names; free text is scrubbed before sending. Note: on Google's free Gemini tier, prompts may be used to improve Google's products; use a paid (billing-enabled) key for production.
 - DPDP Act: consent captured per lead, do-not-call flag, data-retention purge tool, full audit trail.
 
 ## Run locally
@@ -39,7 +39,7 @@ npm run dev               # open http://localhost:3000
 Demo logins (password `Demo@12345`): `admin@agency.in`, `tl@agency.in`, `agent@agency.in`.
 **Change these before real use** (Team page → reset password, or remove the demo users).
 
-To enable AI, put your Anthropic API key in `ANTHROPIC_API_KEY`. Without it, every AI feature falls back to built-in rules, so the app still works.
+To enable AI, create a Google Gemini API key at https://aistudio.google.com/apikey and put it in `GEMINI_API_KEY`. The default model is `gemini-3.5-flash-lite` (low cost); change it with `AI_MODEL`. Without a key, every AI feature falls back to built-in rules, so the app still works.
 
 ## Production
 
@@ -54,4 +54,4 @@ GroMo has no public API that we could find, so approvals and payouts come into t
 
 ## Tech
 
-Next.js 16 (App Router, server actions) · TypeScript · Tailwind CSS v4 · Prisma · SQLite/PostgreSQL · Anthropic Claude API · Recharts · Vitest.
+Next.js 16 (App Router, server actions) · TypeScript · Tailwind CSS v4 · Prisma · SQLite/PostgreSQL · Google Gemini API · Recharts · Vitest.

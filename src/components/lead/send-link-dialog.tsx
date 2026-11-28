@@ -24,7 +24,7 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
   const router = useRouter();
   const [productId, setProductId] = useState(defaultProductId ?? products[0]?.id ?? "");
   const [source, setSource] = useState<string>(templates[0]?.id ?? "AI");
-  const [lang, setLang] = useState("Hinglish");
+  const [lang, setLang] = useState("English");
   const [message, setMessage] = useState("");
   const [link, setLink] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -62,9 +62,9 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
         if (win) { win.opener = null; win.location.href = r.data.dialUrl; }
         else window.location.href = r.data.dialUrl;
       } else {
-        try { await navigator.clipboard.writeText(message); toast.success("Message copy ho gaya"); } catch { toast.error("Copy nahi hua, text select karke copy karein"); }
+        try { await navigator.clipboard.writeText(message); toast.success("Message copied"); } catch { toast.error("Could not copy. Select the text and copy it manually."); }
       }
-      toast.success("Link record ho gaya, lead ab 'Link Sent' mein hai");
+      toast.success("Link recorded. Lead moved to Link Sent.");
       onClose();
       router.refresh();
     });
@@ -75,19 +75,19 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
     <Dialog
       open={open}
       onClose={onClose}
-      title="GroMo link bhejo"
-      description="Customer ko WhatsApp par apply link bhejein. Har link ka record rahega."
+      title="Send GroMo link"
+      description="Send the application link to the customer on WhatsApp. Every link sent is recorded."
       footer={
         <>
-          <Button variant="outline" onClick={() => send("COPY")} disabled={!message || sending || dnc}><Copy className="h-4 w-4" /> Copy</Button>
+          <Button variant="outline" onClick={() => send("COPY")} disabled={!message || sending || dnc}><Copy className="h-4 w-4" /> Copy message</Button>
           <Button variant="success" onClick={() => send("WHATSAPP")} loading={sending} disabled={!message || dnc}>
-            {!sending && <MessageCircle className="h-4 w-4" />} WhatsApp par bhejo
+            {!sending && <MessageCircle className="h-4 w-4" />} Send on WhatsApp
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Card" htmlFor="sl-card" hint={selected && !selected.hasLink ? "Aapka personal GroMo link save nahi hai, agency ka default link use hoga" : undefined}>
+        <Field label="Card" htmlFor="sl-card" hint={selected && !selected.hasLink ? "You have no personal GroMo link saved, so the agency default link will be used" : undefined}>
           <Select id="sl-card" value={productId} onChange={(e) => setProductId(e.target.value)}>
             {products.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </Select>
@@ -96,25 +96,25 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
           <Field label="Message" htmlFor="sl-src">
             <Select id="sl-src" value={source} onChange={(e) => setSource(e.target.value)}>
               {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              <option value="AI">✨ AI se likho</option>
+              <option value="AI">Write with AI</option>
             </Select>
           </Field>
           {source === "AI" && (
-            <Field label="Bhasha" htmlFor="sl-lang">
+            <Field label="Language" htmlFor="sl-lang">
               <Select id="sl-lang" value={lang} onChange={(e) => setLang(e.target.value)}>
-                <option>Hinglish</option><option>English</option><option>Hindi</option>
+                <option>English</option><option>Hinglish</option><option>Hindi</option>
               </Select>
             </Field>
           )}
         </div>
         {source === "AI" && (
           <Button variant="secondary" className="w-full" onClick={() => build(true)} loading={building}>
-            {!building && <Sparkles className="h-4 w-4 text-accent" />} {aiOn ? (message ? "Dobara likho" : "AI se message likho") : "Message banao (AI off hai, template use hoga)"}
+            {!building && <Sparkles className="h-4 w-4 text-accent" />} {aiOn ? (message ? "Rewrite message" : "Write message with AI") : "Create message (AI is off, a template will be used)"}
           </Button>
         )}
         {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{error}</p>}
-        <Field label="Preview (edit kar sakte hain)" htmlFor="sl-msg">
-          <Textarea id="sl-msg" value={message} onChange={(e) => setMessage(e.target.value)} rows={8} className="font-[inherit]" placeholder={building ? "Ban raha hai…" : ""} />
+        <Field label="Preview (you can edit this)" htmlFor="sl-msg">
+          <Textarea id="sl-msg" value={message} onChange={(e) => setMessage(e.target.value)} rows={8} className="font-[inherit]" placeholder={building ? "Writing…" : ""} />
         </Field>
         {link && (
           <p className="flex items-center gap-2 truncate rounded-lg bg-surface-2 px-3 py-2 text-xs text-fg-muted">
@@ -131,7 +131,7 @@ export function SendLinkButton(props: Omit<SendLinkProps, "open" | "onClose">) {
   return (
     <>
       <Button size="lg" className="w-full" onClick={() => setOpen(true)} disabled={props.dnc || !props.products.length}>
-        <Send className="h-4 w-4" /> GroMo link bhejo
+        <Send className="h-4 w-4" /> Send GroMo link
       </Button>
       <SendLinkDialog {...props} open={open} onClose={() => setOpen(false)} />
     </>

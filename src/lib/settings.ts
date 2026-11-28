@@ -2,9 +2,9 @@ import "server-only";
 import { db } from "./db";
 
 export const SETTING_DEFAULTS = {
-  agencyName: "Apni Agency",
+  agencyName: "Your Agency",
   defaultShare: "70",
-  aiLanguage: "Hinglish",
+  aiLanguage: "English",
 } as const;
 export type SettingKey = keyof typeof SETTING_DEFAULTS;
 

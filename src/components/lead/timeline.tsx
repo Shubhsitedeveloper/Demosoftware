@@ -15,14 +15,14 @@ const COLOR: Record<string, string> = {
 };
 
 function statusText(note: string | null) {
-  if (!note) return "Status badla";
+  if (!note) return "Status changed";
   const [a, b] = note.split(" → ");
   const l = (s?: string) => (s ? LEAD_STATUS_LABEL[s as LeadStatus] ?? s : "");
   return b ? `${l(a)} → ${l(b)}` : note;
 }
 
 export function Timeline({ items }: { items: TimelineItem[] }) {
-  if (!items.length) return <p className="py-8 text-center text-sm text-fg-muted">Abhi koi activity nahi. Pehli call karein!</p>;
+  if (!items.length) return <p className="py-8 text-center text-sm text-fg-muted">No activity yet. Make the first call.</p>;
   return (
     <ol className="relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-border">
       {items.map((it) => {
@@ -44,11 +44,11 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
         const Icon = ICON[it.type as keyof typeof ICON] ?? StickyNote;
         let title: string;
         switch (it.type) {
-          case "CALL": title = `Call · ${it.outcome ? CALL_OUTCOME_LABEL[it.outcome as CallOutcome] ?? it.outcome : "Dial kiya"}`; break;
+          case "CALL": title = `Call · ${it.outcome ? CALL_OUTCOME_LABEL[it.outcome as CallOutcome] ?? it.outcome : "Dialled"}`; break;
           case "STATUS": title = statusText(it.note); break;
           case "FOLLOWUP": title = `Follow-up set: ${it.note ? formatDate(it.note, true) : ""}`; break;
-          case "LINK": title = it.note ?? "Link bheja"; break;
-          case "ASSIGN": title = it.note ?? "Assign hua"; break;
+          case "LINK": title = it.note ?? "Link sent"; break;
+          case "ASSIGN": title = it.note ?? "Assigned"; break;
           default: title = "Note";
         }
         const showNote = it.note && ["CALL", "NOTE"].includes(it.type);

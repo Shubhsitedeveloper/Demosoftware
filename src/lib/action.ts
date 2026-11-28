@@ -8,10 +8,10 @@ export async function run<T>(fn: () => Promise<T>, message?: string): Promise<Ac
   try {
     return { ok: true, data: await fn(), message };
   } catch (e) {
-    if (e instanceof ZodError) return { ok: false, error: e.issues[0]?.message ?? "Galat jaankari" };
-    const msg = e instanceof Error ? e.message : "Kuch gadbad ho gayi";
+    if (e instanceof ZodError) return { ok: false, error: e.issues[0]?.message ?? "Invalid input" };
+    const msg = e instanceof Error ? e.message : "Something went wrong";
     if (!(e instanceof Error) || /prisma|sqlite|ECONN/i.test(msg)) console.error(e);
     // Never leak internals
-    return { ok: false, error: /prisma|sqlite|ECONN|invocation/i.test(msg) ? "Server error, dobara try karein" : msg };
+    return { ok: false, error: /prisma|sqlite|ECONN|invocation/i.test(msg) ? "Server error. Please try again." : msg };
   }
 }

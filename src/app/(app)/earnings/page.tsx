@@ -51,11 +51,11 @@ async function AgentEarnings({ user, month, months }: { user: CurrentUser; month
 
   return (
     <div className="animate-in">
-      <PageHeader title="Meri kamaai" description={`${monthLabel(month)} · aapka share ${user.payoutShare}%`} actions={<MonthSelect months={months} value={month} />} />
+      <PageHeader title="My earnings" description={`${monthLabel(month)} · your share is ${user.payoutShare}%`} actions={<MonthSelect months={months} value={month} />} />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="col-span-2 rounded-2xl bg-[#0f1530] p-5 text-white shadow-card lg:col-span-1 dark:bg-primary-soft dark:text-fg">
-          <p className="flex items-center gap-2 text-[13px] text-white/70 dark:text-fg-muted"><Wallet className="h-4 w-4" /> Is mahine kamaya</p>
+          <p className="flex items-center gap-2 text-[13px] text-white/70 dark:text-fg-muted"><Wallet className="h-4 w-4" aria-hidden /> Earned this month</p>
           <p className="tnum mt-2 text-3xl font-semibold tracking-tight">{formatINR(earned)}</p>
           <p className="mt-1 text-xs text-white/60 dark:text-fg-muted">{formatNum(approved.length)} approved cards</p>
           {target && target.earning > 0 && (
@@ -65,17 +65,17 @@ async function AgentEarnings({ user, month, months }: { user: CurrentUser; month
             </div>
           )}
         </div>
-        <Stat label="Paid" value={formatINR(paid)} sub={payouts.length ? `${payouts.length} payment` : "abhi tak nahi"} icon={CheckCircle2} tone="success" />
-        <Stat label="Baaki (due)" value={formatINR(due)} sub="agency se milna hai" icon={HandCoins} tone="warning" />
-        <Stat label="Pipeline (estimate)" value={formatINR(isCurrent ? pipeline : 0)} sub={`${formatNum(applied.length)} applied, ~60% approval maan kar`} icon={Clock} tone="info" />
+        <Stat label="Paid" value={formatINR(paid)} sub={payouts.length ? `${payouts.length} ${payouts.length === 1 ? "payment" : "payments"}` : "none yet"} icon={CheckCircle2} tone="success" />
+        <Stat label="Due" value={formatINR(due)} sub="owed by the agency" icon={HandCoins} tone="warning" />
+        <Stat label="Pipeline (estimate)" value={formatINR(isCurrent ? pipeline : 0)} sub={`${formatNum(applied.length)} applied, assuming ~60% approval`} icon={Clock} tone="info" />
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[1fr_1.4fr]">
         <Card>
-          <CardHeader title="Card-wise kamaai" description="Kaunsa card sabse zyada de raha hai" />
+          <CardHeader title="Earnings by card" description="Which cards earn you the most" />
           <CardBody>
             {cards.length === 0 ? (
-              <EmptyState icon={BadgeIndianRupee} title="Is mahine abhi koi approval nahi" description="Applied customers ko follow-up karein, approval jaldi aayega." />
+              <EmptyState icon={BadgeIndianRupee} title="No approvals yet this month" description="Follow up with customers who have applied to speed up approvals." />
             ) : (
               <ul className="space-y-4">
                 {cards.map((c) => (
@@ -95,7 +95,7 @@ async function AgentEarnings({ user, month, months }: { user: CurrentUser; month
         <Card>
           <CardHeader title="Approved sales" description={monthLabel(month)} />
           {approved.length === 0 ? (
-            <CardBody><p className="text-sm text-fg-muted">Koi approved sale nahi.</p></CardBody>
+            <CardBody><p className="text-sm text-fg-muted">No approved sales.</p></CardBody>
           ) : (
             <ul className="divide-y divide-border">
               {approved.map((a) => (
@@ -142,13 +142,13 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
     <div className="animate-in">
       <PageHeader
         title={isAdmin ? "Earnings & payouts" : "Team earnings"}
-        description={`${monthLabel(month)} · GroMo se aayi kamaai aur agents ka hissa`}
+        description={`${monthLabel(month)} · GroMo earnings and each agent's share`}
         actions={
           <>
             <MonthSelect months={months} value={month} />
             {isAdmin && (
               <a href={`/api/earnings/export?month=${month}`} className={buttonClass("outline", "md")}>
-                <Download className="h-4 w-4" /> Export CSV
+                <Download className="h-4 w-4" aria-hidden /> Export CSV
               </a>
             )}
           </>
@@ -156,16 +156,16 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
       />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="GroMo earning (gross)" value={formatINR(t.gross)} sub={`${formatNum(t.approvals)} approvals`} icon={BadgeIndianRupee} tone="primary" />
-        <Stat label="Agents ka share" value={formatINR(t.share)} icon={Wallet} tone="accent" />
+        <Stat label="GroMo earnings (gross)" value={formatINR(t.gross)} sub={`${formatNum(t.approvals)} approvals`} icon={BadgeIndianRupee} tone="primary" />
+        <Stat label="Agent share" value={formatINR(t.share)} icon={Wallet} tone="info" />
         <Stat label="Agency margin" value={formatINR(t.margin)} sub={t.gross ? `${Math.round((t.margin / t.gross) * 100)}% of gross` : undefined} icon={Landmark} tone="success" />
         <Stat label="Payout due" value={formatINR(t.due)} sub={`${formatINR(t.paid)} paid`} icon={PiggyBank} tone="warning" />
       </div>
 
       <Card>
-        <CardHeader title="Agent-wise hisaab" description={isAdmin ? "Pay button se payment record karein. Har payment audit log mein jaata hai." : "Sirf dekhne ke liye. Payment Admin karte hain."} />
+        <CardHeader title="Payouts by agent" description={isAdmin ? "Use Mark paid to record a payment. Every payment is written to the audit log." : "View only. Payments are recorded by an admin."} />
         {rows.length === 0 ? (
-          <EmptyState icon={Wallet} title="Koi agent nahi mila" />
+          <EmptyState icon={Wallet} title="No agents found" />
         ) : (
           <>
             <div className="hidden md:block">
@@ -174,9 +174,9 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
                   <tr>
                     <th>Agent</th>
                     <th className="text-right">Approvals</th>
-                    <th className="text-right">GroMo earning</th>
+                    <th className="text-right">GroMo earnings</th>
                     <th className="text-right">Share</th>
-                    <th className="text-right">Agent ko</th>
+                    <th className="text-right">Agent payout</th>
                     <th className="text-right">Margin</th>
                     <th className="text-right">Paid</th>
                     <th className="text-right">Due</th>

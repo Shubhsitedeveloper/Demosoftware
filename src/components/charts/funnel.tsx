@@ -24,7 +24,7 @@ export function Funnel({ stages }: { stages: { stage: string; value: number }[] 
           );
         })}
       </ol>
-      <p className="mt-3 text-xs text-fg-subtle">% = pichhle stage se aage badhne wale leads</p>
+      <p className="mt-3 text-xs text-fg-subtle">% = share of leads that moved on from the previous stage</p>
     </div>
   );
 }

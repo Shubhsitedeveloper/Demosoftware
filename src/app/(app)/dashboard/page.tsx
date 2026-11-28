@@ -33,13 +33,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         description={todayLabel()}
         actions={
           <Link href="/calling" className={buttonClass("primary", "md")}>
-            <PhoneCall className="h-4 w-4" aria-hidden /> Calling shuru karo
+            <PhoneCall className="h-4 w-4" aria-hidden /> Start calling
           </Link>
         }
       />
       {denied && (
         <p className="mb-4 rounded-xl bg-warning-soft px-4 py-2.5 text-sm text-warning" role="status">
-          Us page ki permission aapke paas nahi hai.
+          You do not have permission to view that page.
         </p>
       )}
       {user.role === "AGENT" ? <AgentView user={user} /> : <TeamView user={user} />}
@@ -55,14 +55,14 @@ async function AgentView({ user }: { user: CurrentUser }) {
       <Card className="p-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-[13px] font-medium text-fg-muted">Aaj ke calls</p>
+            <p className="text-[13px] font-medium text-fg-muted">Calls today</p>
             <p className="tnum mt-1 text-3xl font-semibold tracking-tight">
               {d.calls}
               <span className="text-lg font-normal text-fg-subtle"> / {d.callTarget}</span>
             </p>
           </div>
           <p className="text-sm text-fg-muted">
-            {pct >= 100 ? "Target poora! 🎉 Shabaash." : `Target ka ${pct}% — ${Math.max(0, d.callTarget - d.calls)} calls baaki`}
+            {pct >= 100 ? "Target reached. Great work." : `${pct}% of target · ${Math.max(0, d.callTarget - d.calls)} calls to go`}
           </p>
         </div>
         <div className="mt-3">
@@ -71,16 +71,16 @@ async function AgentView({ user }: { user: CurrentUser }) {
       </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Connected aaj" value={d.connected} icon={PhoneIncoming} tone="info" sub={d.calls ? `${Math.round((d.connected / d.calls) * 100)}% connect rate` : undefined} />
-        <Stat label="Links bheje aaj" value={d.links} icon={Link2} tone="warning" />
+        <Stat label="Connected today" value={d.connected} icon={PhoneIncoming} tone="info" sub={d.calls ? `${Math.round((d.connected / d.calls) * 100)}% connect rate` : undefined} />
+        <Stat label="Links sent today" value={d.links} icon={Link2} tone="warning" />
         <Stat label="Approvals (month)" value={d.approvals} icon={CheckCircle2} tone="success" sub={`Target ${d.salesTarget}`} />
-        <Stat label="Meri kamaai (month)" value={formatINR(d.earning)} icon={IndianRupee} tone="accent" />
+        <Stat label="My earnings (month)" value={formatINR(d.earning)} icon={IndianRupee} tone="primary" />
       </div>
 
       <Card>
         <CardHeader
-          title="Abhi ye karo"
-          description="AI score ke hisaab se sabse garam leads pehle"
+          title="Do this next"
+          description="Your hottest leads first, ranked by AI score"
           action={
             <Link href="/followups" className={buttonClass("outline", "sm")}>
               <AlarmClock className="h-3.5 w-3.5" aria-hidden /> Follow-ups
@@ -93,11 +93,11 @@ async function AgentView({ user }: { user: CurrentUser }) {
               <span className="tnum font-semibold">{d.overdue}</span> overdue follow-ups
             </Link>
             <span className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">
-              <span className="tnum font-semibold text-fg">{d.dueToday}</span> aaj due
+              <span className="tnum font-semibold text-fg">{d.dueToday}</span> due today
             </span>
           </div>
           {d.hotLeads.length === 0 ? (
-            <EmptyState icon={Flame} title="Abhi koi hot lead nahi" description="Calling queue se agla lead lo — AI har call ke baad score update karta hai." />
+            <EmptyState icon={Flame} title="No hot leads right now" description="Take the next lead from the calling queue. The AI updates scores after every call." />
           ) : (
             <ul className="divide-y divide-border rounded-xl border border-border">
               {d.hotLeads.map((l) => (
@@ -121,7 +121,7 @@ async function AgentView({ user }: { user: CurrentUser }) {
             </ul>
           )}
           <Link href="/calling" className={buttonClass("primary", "lg", "w-full")}>
-            <PhoneCall className="h-4 w-4" aria-hidden /> Calling shuru karo
+            <PhoneCall className="h-4 w-4" aria-hidden /> Start calling
           </Link>
         </CardBody>
       </Card>
@@ -135,15 +135,15 @@ async function TeamView({ user }: { user: CurrentUser }) {
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat
-          label="Calls aaj"
+          label="Calls today"
           value={formatNum(d.callsToday)}
           icon={PhoneCall}
           tone="primary"
           sub={d.callTarget ? `Target ${formatNum(d.callTarget)} · ${d.connectedToday} connected` : `${d.connectedToday} connected`}
         />
-        <Stat label="Links bheje aaj" value={formatNum(d.linksToday)} icon={Link2} tone="warning" />
+        <Stat label="Links sent today" value={formatNum(d.linksToday)} icon={Link2} tone="warning" />
         <Stat label="Approvals (month)" value={formatNum(d.approvalsMonth)} icon={CheckCircle2} tone="success" />
-        <Stat label="GroMo kamaai (month)" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="accent" sub={`Agent payout ${formatINR(d.payoutMonth)}`} />
+        <Stat label="GroMo earnings (month)" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="primary" sub={`Agent payout ${formatINR(d.payoutMonth)}`} />
         <div className="col-span-2 lg:col-span-1">
           <Stat label="Conversion" value={`${d.conversion}%`} icon={Percent} tone="info" sub={`${d.linksMonth} links → ${d.approvalsMonth} approved`} />
         </div>
@@ -151,13 +151,13 @@ async function TeamView({ user }: { user: CurrentUser }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Calls — pichhle 14 din" />
+          <CardHeader title="Calls — last 14 days" />
           <CardBody>
             <TrendChart data={d.trend} series={[{ key: "calls", label: "Calls", color: 1 }]} />
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Links aur approvals — pichhle 14 din" />
+          <CardHeader title="Links and approvals — last 14 days" />
           <CardBody>
             <TrendChart
               data={d.trend}
@@ -172,18 +172,18 @@ async function TeamView({ user }: { user: CurrentUser }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Sales funnel" description="Sabhi leads, abhi ka status" />
+          <CardHeader title="Sales funnel" description="All leads by current status" />
           <CardBody>
             <Funnel stages={d.funnel} />
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Top cards (is mahine)" description="GroMo kamaai ke hisaab se" />
+          <CardHeader title="Top cards this month" description="By GroMo earnings" />
           <CardBody>
             {d.topCards.length ? (
               <BarList items={d.topCards.map((c) => ({ name: c.name, value: c.earning, sub: `${c.approvals} approved` }))} format={formatINR} />
             ) : (
-              <EmptyState icon={BadgeIndianRupee} title="Is mahine abhi koi approval nahi" />
+              <EmptyState icon={BadgeIndianRupee} title="No approvals yet this month" />
             )}
           </CardBody>
         </Card>
@@ -193,10 +193,10 @@ async function TeamView({ user }: { user: CurrentUser }) {
         <Card>
           <CardHeader
             title="Leaderboard"
-            description="Is mahine ki GroMo kamaai"
+            description="GroMo earnings this month"
             action={
               <Link href="/leaderboard" className={buttonClass("ghost", "sm")}>
-                Poora dekho <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                View all <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             }
           />
@@ -216,12 +216,12 @@ async function TeamView({ user }: { user: CurrentUser }) {
                 ))}
               </ol>
             ) : (
-              <EmptyState icon={Trophy} title="Abhi leaderboard khaali hai" />
+              <EmptyState icon={Trophy} title="The leaderboard is empty" />
             )}
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Lead source performance" description="Kahan se aaye leads sabse zyada approve hote hain" />
+          <CardHeader title="Lead source performance" description="Which lead sources convert to approvals most often" />
           <CardBody className="px-0">
             <Table>
               <thead>

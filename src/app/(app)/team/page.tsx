@@ -57,7 +57,7 @@ export default async function TeamPage() {
         description={`${rows.filter((r) => r.active).length} active members · Targets for ${monthLabel(month)}`}
       />
       {rows.length === 0 ? (
-        <Card><EmptyState icon={UserCog} title="Abhi team mein koi nahi" description="Naya member jodne ke liye 'Naya user' dabayein." /></Card>
+        <Card><EmptyState icon={UserCog} title="No team members yet" description="Select Add user to create the first member." /></Card>
       ) : (
         <TeamClient rows={rows} leaders={leaders} isAdmin={user.role === "ADMIN"} meId={user.id} />
       )}

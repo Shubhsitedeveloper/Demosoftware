@@ -18,7 +18,7 @@ async function currentTokenHash() {
 }
 
 const profileSchema = z.object({
-  name: z.string().trim().min(2, "Naam kam se kam 2 akshar ka ho").max(80),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
   phone: z.string().trim().max(20).optional(),
 });
 
@@ -29,21 +29,21 @@ export async function updateProfileAction(form: FormData) {
     await db.user.update({ where: { id: me.id }, data: { name: data.name, phone: data.phone || null } });
     await audit(me.id, "user.update", "user", me.id, { self: true, name: data.name });
     revalidatePath("/settings");
-  }, "Profile save ho gaya");
+  }, "Profile saved");
 }
 
 export async function changePasswordAction(form: FormData) {
   return run(async () => {
     const me = await actionUser();
     const rl = rateLimit(`pwchange:${me.id}`, 5, 15 * 60_000);
-    if (!rl.ok) throw new Error("Bahut zyada koshish, thodi der baad try karein");
+    if (!rl.ok) throw new Error("Too many attempts. Try again in a few minutes.");
     const current = String(form.get("current") ?? "");
     const next = String(form.get("next") ?? "");
     const confirm = String(form.get("confirm") ?? "");
     const user = await db.user.findUnique({ where: { id: me.id } });
-    if (!user || !(await bcrypt.compare(current, user.passwordHash))) throw new Error("Purana password galat hai");
-    if (next !== confirm) throw new Error("Naya password aur confirm password match nahi kar rahe");
-    if (next === current) throw new Error("Naya password purane se alag hona chahiye");
+    if (!user || !(await bcrypt.compare(current, user.passwordHash))) throw new Error("Current password is incorrect");
+    if (next !== confirm) throw new Error("The new password and its confirmation do not match");
+    if (next === current) throw new Error("The new password must be different from the current one");
     const problem = passwordProblem(next);
     if (problem) throw new Error(problem);
     const keep = await currentTokenHash();
@@ -53,7 +53,7 @@ export async function changePasswordAction(form: FormData) {
     ]);
     await audit(me.id, "user.password_change", "user", me.id);
     revalidatePath("/settings");
-  }, "Password badal gaya. Baaki devices se logout ho gaye.");
+  }, "Password changed. You are signed out on other devices.");
 }
 
 export async function logoutOtherSessionsAction() {
@@ -64,13 +64,13 @@ export async function logoutOtherSessionsAction() {
     await audit(me.id, "user.sessions_revoke", "user", me.id, { count: res.count });
     revalidatePath("/settings");
     return res.count;
-  }, "Baaki devices se logout ho gaye");
+  }, "Signed out on other devices");
 }
 
 const agencySchema = z.object({
-  agencyName: z.string().trim().min(2, "Agency ka naam daalein").max(60),
+  agencyName: z.string().trim().min(2, "Enter the agency name").max(60),
   defaultShare: z.coerce.number().int().min(0).max(100),
-  aiLanguage: z.enum(["Hinglish", "English", "Hindi"]),
+  aiLanguage: z.enum(["English", "Hinglish", "Hindi"]),
 });
 
 export async function updateAgencyAction(form: FormData) {
@@ -82,12 +82,12 @@ export async function updateAgencyAction(form: FormData) {
     await setSetting("aiLanguage", d.aiLanguage);
     await audit(me.id, "settings.update", "setting", undefined, d);
     revalidatePath("/", "layout");
-  }, "Settings save ho gayi");
+  }, "Settings saved");
 }
 
 const templateSchema = z.object({
-  name: z.string().trim().min(2, "Template ka naam daalein").max(60),
-  body: z.string().trim().min(10, "Message thoda lamba likhein").max(1500, "Message 1500 characters se chhota rakhein"),
+  name: z.string().trim().min(2, "Enter a template name").max(60),
+  body: z.string().trim().min(10, "Message must be at least 10 characters").max(1500, "Message must be under 1500 characters"),
 });
 
 export async function saveTemplateAction(id: string | null, form: FormData) {
@@ -99,7 +99,7 @@ export async function saveTemplateAction(id: string | null, form: FormData) {
       : await db.template.create({ data: d });
     await audit(me.id, id ? "template.update" : "template.create", "template", t.id, { name: d.name });
     revalidatePath("/settings");
-  }, "Template save ho gaya");
+  }, "Template saved");
 }
 
 export async function deleteTemplateAction(id: string) {
@@ -108,12 +108,12 @@ export async function deleteTemplateAction(id: string) {
     const t = await db.template.delete({ where: { id } });
     await audit(me.id, "template.delete", "template", id, { name: t.name });
     revalidatePath("/settings");
-  }, "Template delete ho gaya");
+  }, "Template deleted");
 }
 
 const purgeSchema = z.object({
-  days: z.coerce.number().int().min(30, "Kam se kam 30 din purane leads hi delete honge").max(3650),
-  confirm: z.literal("DELETE", { message: "Confirm karne ke liye DELETE likhein" }),
+  days: z.coerce.number().int().min(30, "Only leads at least 30 days old can be deleted").max(3650),
+  confirm: z.literal("DELETE", { message: "Type DELETE to confirm" }),
 });
 
 export async function purgeLeadsAction(form: FormData) {
@@ -130,5 +130,5 @@ export async function purgeLeadsAction(form: FormData) {
     await audit(me.id, "lead.purge", "lead", undefined, { count: res.count, olderThanDays: d.days });
     revalidatePath("/settings");
     return res.count;
-  }, "Purane leads delete ho gaye");
+  }, "Old leads deleted");
 }

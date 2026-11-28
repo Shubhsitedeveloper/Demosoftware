@@ -16,7 +16,7 @@ type Objection = z.infer<typeof ObjectionSchema>;
 type Script = z.infer<typeof ScriptSchema>;
 type Coach = z.infer<typeof CoachSchema>;
 
-const LANG = z.enum(["Hinglish", "Hindi", "English"]).default("Hinglish");
+const LANG = z.enum(["English", "Hinglish", "Hindi"]).default("English");
 
 async function cardContext(productId?: string | null) {
   if (!productId) return "";
@@ -28,7 +28,7 @@ async function cardContext(productId?: string | null) {
 export async function objectionAction(input: { objection: string; productId?: string | null; language?: string }) {
   return run<{ result: Objection; ai: boolean }>(async () => {
     const user = await actionUser();
-    const v = z.object({ objection: z.string().trim().min(2, "Objection likhein").max(500), productId: z.string().max(40).nullish(), language: LANG }).parse(input);
+    const v = z.object({ objection: z.string().trim().min(2, "Enter the objection").max(500), productId: z.string().max(40).nullish(), language: LANG }).parse(input);
     if (!aiEnabled()) return { result: fallbackObjection(v.objection), ai: false };
     aiGuard(user);
     const ctx = await cardContext(v.productId);
@@ -78,7 +78,7 @@ export async function scriptAction(input: Record<string, unknown>) {
 export async function askDataAction(input: { question: string }) {
   return run<{ answer: string | null; ai: boolean; stats: Awaited<ReturnType<typeof performanceStats>> }>(async () => {
     const user = await actionUser();
-    const v = z.object({ question: z.string().trim().min(3, "Sawal likhein").max(400) }).parse(input);
+    const v = z.object({ question: z.string().trim().min(3, "Enter a question").max(400) }).parse(input);
     const ids = await visibleUserIds(user);
     const stats = await performanceStats(ids, new Date(Date.now() - 30 * 86400000));
     if (!aiEnabled()) return { answer: null, ai: false, stats };
@@ -107,7 +107,7 @@ export async function coachAction(input: { agentId: string }) {
     const user = await actionUser();
     const v = z.object({ agentId: z.string().min(1).max(40) }).parse(input);
     const ids = await visibleUserIds(user);
-    if (ids && !ids.includes(v.agentId)) throw new Error("Aap is agent ka data nahi dekh sakte");
+    if (ids && !ids.includes(v.agentId)) throw new Error("You can't view this agent's data");
     const since = new Date(Date.now() - 30 * 86400000);
     const agentsAll = await db.user.findMany({ where: { active: true, role: "AGENT" }, select: { id: true } });
     const stats = await performanceStats(agentsAll.map((a) => a.id).concat(v.agentId), since);

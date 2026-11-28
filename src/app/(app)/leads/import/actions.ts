@@ -26,7 +26,7 @@ const schema = z.object({
   rows: z.array(row).min(1).max(500),
   mode: z.enum(["auto", "agent", "none"]),
   agentId: z.string().max(40).optional().default(""),
-  consent: z.literal(true, { error: "Consent confirm karna zaroori hai" }),
+  consent: z.literal(true, { error: "You must confirm consent" }),
 });
 
 export type ImportRow = z.input<typeof row>;
@@ -62,14 +62,14 @@ export async function importChunk(input: z.input<typeof schema>) {
   return run<ImportChunkResult>(async () => {
     const user = await actionUser();
     const rl = rateLimit(`import:${user.id}`, 40, 10 * 60_000);
-    if (!rl.ok) throw new Error("Bahut zyada import, thodi der baad try karein");
+    if (!rl.ok) throw new Error("Too many imports. Please try again in a few minutes.");
     const d = schema.parse(input);
 
     let mode = d.mode;
     let assignedToId: string | null = null;
     if (user.role === "AGENT") { mode = "agent"; assignedToId = user.id; }
     else if (mode === "agent") {
-      if (!d.agentId || !(await canAssignTo(user, d.agentId))) throw new Error("Agent select karein");
+      if (!d.agentId || !(await canAssignTo(user, d.agentId))) throw new Error("Select an agent");
       assignedToId = d.agentId;
     }
 

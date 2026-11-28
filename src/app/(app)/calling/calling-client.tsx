@@ -31,7 +31,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
       if (lead && !skipId) handled.current.push(lead.id);
       const r = await saveAndNextAction(input, [...exclude, ...handled.current]);
       if (!r.ok) { toast.error(r.error); return false; }
-      if (input) { setDone((d) => d + 1); toast.success("Save ho gaya, agla lead"); }
+      if (input) { setDone((d) => d + 1); toast.success("Saved. Next lead loaded."); }
       setLead(r.data.next);
       setProgress(r.data.progress);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -65,9 +65,9 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
           <Card>
             <EmptyState
               icon={PartyPopper}
-              title="Queue khali hai, shabash! 🎉"
-              description={skipped.length ? `${skipped.length} lead skip kiye. Page refresh karke unhe dobara la sakte hain.` : "Abhi call karne ke liye koi lead nahi. Naye leads aate hi yahan dikhenge."}
-              action={<Link href="/leads" className={buttonClass("outline")}>Saare leads dekhein</Link>}
+              title="Queue cleared. Well done."
+              description={skipped.length ? `You skipped ${skipped.length} ${skipped.length === 1 ? "lead" : "leads"}. Refresh the page to bring them back.` : "No leads to call right now. New leads will appear here as they arrive."}
+              action={<Link href="/leads" className={buttonClass("outline")}>View all leads</Link>}
             />
           </Card>
         ) : (
@@ -78,7 +78,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <h2 className="truncate text-xl font-semibold tracking-tight">{lead.name}</h2>
-                    <Link href={`/leads/${lead.id}`} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-fg-subtle hover:bg-surface-2 hover:text-fg" aria-label="Poora lead kholein" target="_blank">
+                    <Link href={`/leads/${lead.id}`} className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-fg-subtle hover:bg-surface-2 hover:text-fg" aria-label="Open full lead" target="_blank">
                       <ExternalLink className="h-4 w-4" />
                     </Link>
                   </div>
@@ -96,14 +96,14 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border px-5 py-4 text-sm sm:grid-cols-4">
                 <Info icon={MapPin} label="City" value={lead.city} />
                 <Info icon={IndianRupee} label="Income" value={lead.monthlyIncome != null ? formatINR(lead.monthlyIncome) : null} />
-                <Info icon={Briefcase} label="Kaam" value={lead.employment ? EMPLOYMENT_LABEL[lead.employment as Employment] : null} />
+                <Info icon={Briefcase} label="Employment" value={lead.employment ? EMPLOYMENT_LABEL[lead.employment as Employment] : null} />
                 <Info icon={Gauge} label="CIBIL" value={lead.cibil} />
               </div>
               {(lead.lastNote || lead.scoreReason) && (
                 <div className="space-y-2 border-t border-border px-5 py-4 text-[13px]">
                   {lead.lastNote && (
                     <p className="flex gap-2 text-fg"><StickyNote className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-                      <span><span className="text-fg-muted">Pichhla note{lead.lastContactAt ? ` (${relativeTime(lead.lastContactAt)})` : ""}{lead.lastOutcome ? ` · ${CALL_OUTCOME_LABEL[lead.lastOutcome as CallOutcome] ?? ""}` : ""}: </span>{lead.lastNote}</span>
+                      <span><span className="text-fg-muted">Last note{lead.lastContactAt ? ` (${relativeTime(lead.lastContactAt)})` : ""}{lead.lastOutcome ? ` · ${CALL_OUTCOME_LABEL[lead.lastOutcome as CallOutcome] ?? ""}` : ""}: </span>{lead.lastNote}</span>
                     </p>
                   )}
                   {lead.scoreReason && <p className="flex gap-2 text-fg-muted"><Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />{lead.scoreReason}</p>}
@@ -116,7 +116,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
                 <a href={`/api/leads/${lead.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "lg", "w-full")}>
                   <MessageCircle className="h-4 w-4 text-success" /> WhatsApp
                 </a>
-                <Button variant="ghost" size="lg" onClick={skip} loading={pending} aria-label="Skip karein">
+                <Button variant="ghost" size="lg" onClick={skip} loading={pending} aria-label="Skip lead">
                   {!pending && <SkipForward className="h-4 w-4" />} <span className="hidden sm:inline">Skip</span>
                   <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[10px] opacity-70 lg:inline">N</kbd>
                 </Button>
@@ -126,15 +126,15 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
             {lead.suggestion && (
               <Card>
                 <CardBody className="pt-5">
-                  <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-accent"><Sparkles className="h-3.5 w-3.5" /> Is customer ko pitch karein</p>
+                  <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium text-accent"><Sparkles className="h-3.5 w-3.5" /> Suggested card to pitch</p>
                   <div className="flex items-center justify-between gap-3">
                     <p className="flex min-w-0 items-center gap-2 font-medium"><CreditCard className="h-4 w-4 shrink-0 text-fg-subtle" /><span className="truncate">{lead.suggestion.bank} {lead.suggestion.name}</span></p>
                     <span className="tnum shrink-0 text-sm font-semibold text-success">{formatINR(lead.suggestion.commission)}</span>
                   </div>
                   <p className="mt-2 rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] text-fg">
-                    &ldquo;Namaste {lead.name.split(" ")[0]} ji, main {agentName} baat kar raha hoon. Aapke profile ke hisaab se {lead.suggestion.bank} ka {lead.suggestion.name} card aapke liye bahut achha rahega{lead.suggestion.ltf ? ", aur ye lifetime free hai" : ""}. Kya 2 minute baat kar sakte hain?&rdquo;
+                    &ldquo;Hello {lead.name.split(" ")[0]}, this is {agentName}. Based on your profile, the {lead.suggestion.bank} {lead.suggestion.name} card looks like a good fit for you{lead.suggestion.ltf ? ", and it is lifetime free" : ""}. Do you have two minutes to talk?&rdquo;
                   </p>
-                  <p className="mt-2 text-xs text-fg-subtle">Fit {lead.suggestion.fit}% · {lead.suggestion.reasons.join(" · ")} · Link bhejne ke liye lead kholein</p>
+                  <p className="mt-2 text-xs text-fg-subtle">Fit {lead.suggestion.fit}% · {lead.suggestion.reasons.join(" · ")} · Open the lead to send the link</p>
                 </CardBody>
               </Card>
             )}
@@ -160,18 +160,18 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
           <CardBody className="space-y-4 pt-5">
             <div>
               <div className="mb-2 flex items-baseline justify-between">
-                <p className="text-[13px] font-medium text-fg-muted">Aaj ki calls</p>
+                <p className="text-[13px] font-medium text-fg-muted">Calls today</p>
                 <p className="tnum text-sm"><span className="text-xl font-semibold text-fg">{progress.calls}</span><span className="text-fg-subtle"> / {progress.target}</span></p>
               </div>
               <Progress value={progress.calls} max={progress.target} tone={progress.calls >= progress.target ? "success" : "primary"} />
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
               <MiniStat label="Connected" value={progress.connected} />
-              <MiniStat label="Is session" value={done} />
-              <MiniStat label="Queue mein" value={remaining} />
+              <MiniStat label="This session" value={done} />
+              <MiniStat label="In queue" value={remaining} />
             </div>
             <p className="text-xs text-fg-subtle">
-              {progress.calls >= progress.target ? "Target poora! 🎯 Bonus calls se leaderboard mein upar jaayein." : `Target ke liye ${progress.target - progress.calls} calls aur.`}
+              {progress.calls >= progress.target ? "Target reached. Extra calls move you up the leaderboard." : `${progress.target - progress.calls} more ${progress.target - progress.calls === 1 ? "call" : "calls"} to reach today's target.`}
             </p>
           </CardBody>
         </Card>
@@ -179,14 +179,14 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
           <CardBody className="pt-5 text-[13px] text-fg-muted">
             <p className="mb-2 font-medium text-fg">Keyboard shortcuts</p>
             <ul className="space-y-1.5">
-              <li className="flex justify-between"><span>Call result chunein</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">1–6</kbd></li>
-              <li className="flex justify-between"><span>Call karo</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">C</kbd></li>
-              <li className="flex justify-between"><span>Skip / agla</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">N</kbd></li>
+              <li className="flex justify-between"><span>Select call result</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">1–6</kbd></li>
+              <li className="flex justify-between"><span>Call lead</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">C</kbd></li>
+              <li className="flex justify-between"><span>Skip to next lead</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">N</kbd></li>
               <li className="flex justify-between"><span>Save & next</span><kbd className="rounded border border-border px-1.5 font-mono text-[11px]">⌘/Ctrl + Enter</kbd></li>
             </ul>
           </CardBody>
         </Card>
-        {lead?.nextFollowUpAt && <p className="px-1 text-xs text-fg-subtle">Is lead ka follow-up: {formatDate(lead.nextFollowUpAt, true)}</p>}
+        {lead?.nextFollowUpAt && <p className="px-1 text-xs text-fg-subtle">Follow-up for this lead: {formatDate(lead.nextFollowUpAt, true)}</p>}
       </aside>
     </div>
   );

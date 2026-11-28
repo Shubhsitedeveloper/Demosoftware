@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/misc";
 import { assignableUsers } from "../_list/queries";
 import { Importer } from "./importer";
 
-export const metadata = { title: "Leads import" };
+export const metadata = { title: "Import leads" };
 
 export default async function ImportPage() {
   const user = await requireUser();
@@ -16,8 +16,8 @@ export default async function ImportPage() {
     <div className="animate-in mx-auto max-w-5xl">
       <Link href="/leads" className="mb-3 inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Leads</Link>
       <PageHeader
-        title="Leads import karein"
-        description={manage ? "CSV se ek saath leads daalein. Duplicate numbers apne aap skip honge." : "CSV se leads daalein. Sab leads aapko assign honge. Duplicate apne aap skip honge."}
+        title="Import leads"
+        description={manage ? "Add leads in bulk from a CSV file. Duplicate numbers are skipped automatically." : "Add leads from a CSV file. All leads are assigned to you. Duplicates are skipped automatically."}
       />
       <Importer agents={agents} canAssign={manage} />
     </div>

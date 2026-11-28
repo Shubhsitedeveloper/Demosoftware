@@ -22,10 +22,10 @@ export function toIstLocal(d: Date): string {
 export function followUpPresets(): { label: string; at: Date }[] {
   const now = Date.now();
   const list = [
-    { label: "1 ghante baad", at: new Date(now + 3600000) },
-    { label: "Shaam 6 baje", at: istAt(0, 18) },
-    { label: "Kal 11 baje", at: istAt(1, 11) },
-    { label: "Kal 4 baje", at: istAt(1, 16) },
+    { label: "In 1 hour", at: new Date(now + 3600000) },
+    { label: "Today 6 PM", at: istAt(0, 18) },
+    { label: "Tomorrow 11 AM", at: istAt(1, 11) },
+    { label: "Tomorrow 4 PM", at: istAt(1, 16) },
   ];
   return list.filter((p) => p.at.getTime() > now);
 }

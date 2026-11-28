@@ -4,7 +4,7 @@ export type NavItem = { href: string; label: string; icon: string; roles?: Role[
 
 export const NAV: { section: string; items: NavItem[] }[] = [
   {
-    section: "Kaam",
+    section: "Work",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: "LayoutDashboard", mobile: true },
       { href: "/calling", label: "Calling", icon: "PhoneCall", mobile: true },
@@ -14,7 +14,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
     ],
   },
   {
-    section: "Kamaai",
+    section: "Money",
     items: [
       { href: "/earnings", label: "Earnings", icon: "Wallet" },
       { href: "/leaderboard", label: "Leaderboard", icon: "Trophy" },
@@ -23,7 +23,7 @@ export const NAV: { section: string; items: NavItem[] }[] = [
   {
     section: "Tools",
     items: [
-      { href: "/ai", label: "AI Sathi", icon: "Sparkles" },
+      { href: "/ai", label: "AI Assistant", icon: "Sparkles" },
       { href: "/cards", label: "Cards & Links", icon: "CreditCard" },
     ],
   },

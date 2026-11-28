@@ -69,11 +69,11 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     <div className="animate-in">
       <div className="mb-4 flex items-center justify-between gap-3">
         <Link href="/leads" className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg">
-          <ArrowLeft className="h-4 w-4" /> Leads
+          <ArrowLeft className="h-4 w-4" aria-hidden /> Leads
         </Link>
         {due && (
           <p className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-medium ${overdue ? "bg-danger-soft text-danger" : "bg-primary-soft text-primary"}`}>
-            <AlarmClock className="h-3.5 w-3.5" /> Follow-up {overdue ? "due" : ""} {formatDate(due, true)} · {relativeTime(due)}
+            <AlarmClock className="h-3.5 w-3.5" aria-hidden /> Follow-up {overdue ? "due" : ""} {formatDate(due, true)} · {relativeTime(due)}
           </p>
         )}
       </div>
@@ -100,7 +100,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         <div className="order-3 space-y-5 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1 xl:col-start-2">
           <DetailLogCall leadId={lead.id} status={lead.status} aiOn={aiOn} />
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${lead.callAttempts} call attempt · ${lead.sales.length} link`} />
+            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${lead.callAttempts} call ${lead.callAttempts === 1 ? "attempt" : "attempts"} · ${lead.sales.length} ${lead.sales.length === 1 ? "link" : "links"} sent`} />
             <CardBody><Timeline items={timeline} /></CardBody>
           </Card>
         </div>

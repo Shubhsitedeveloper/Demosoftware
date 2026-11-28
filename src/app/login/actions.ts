@@ -13,10 +13,10 @@ export type LoginState = { error?: string } | undefined;
 
 export async function loginAction(_prev: LoginState, form: FormData): Promise<LoginState> {
   const parsed = schema.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: "Sahi email aur password daalein" };
+  if (!parsed.success) return { error: "Enter a valid email and password" };
   const { ip } = await clientInfo();
   const rl = rateLimit(`login:${ip}`, 10, 10 * 60_000);
-  if (!rl.ok) return { error: `Bahut zyada koshish. ${Math.ceil(rl.retryAfter / 60)} minute baad try karein.` };
+  if (!rl.ok) return { error: `Too many attempts. Try again in ${Math.ceil(rl.retryAfter / 60)} minutes.` };
 
   const res = await verifyLogin(parsed.data.email, parsed.data.password);
   if ("error" in res) {

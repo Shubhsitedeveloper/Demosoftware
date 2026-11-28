@@ -39,7 +39,7 @@ export function Dialog({ open, onClose, title, description, children, className,
               <h2 className="text-base font-semibold tracking-tight">{title}</h2>
               {description && <p className="mt-0.5 text-[13px] text-fg-muted">{description}</p>}
             </div>
-            <button type="button" onClick={onClose} className="-mr-2 grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2" aria-label="Band karein">
+            <button type="button" onClick={onClose} className="-mr-2 grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2" aria-label="Close">
               <X className="h-4 w-4" />
             </button>
           </div>

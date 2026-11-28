@@ -85,36 +85,36 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <PageHeader title="Audit log" description="Har login, badlaav aur export ka record. Ye record badla ya mitaya nahi ja sakta." />
+      <PageHeader title="Audit log" description="A record of every sign-in, change and export. Entries cannot be edited or deleted." />
 
       <Card className="mb-4 p-4">
         <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto]" method="get">
           <Select name="user" defaultValue={userId ?? ""} aria-label="User">
-            <option value="">Sab users</option>
+            <option value="">All users</option>
             {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </Select>
           <Select name="action" defaultValue={action ?? ""} aria-label="Action">
-            <option value="">Sab actions</option>
+            <option value="">All actions</option>
             {ACTION_GROUPS.map((a) => <option key={a} value={a}>{a}.*</option>)}
           </Select>
-          <Input type="date" name="from" defaultValue={sp.from ?? ""} aria-label="Kab se" />
-          <Input type="date" name="to" defaultValue={sp.to ?? ""} aria-label="Kab tak" />
+          <Input type="date" name="from" defaultValue={sp.from ?? ""} aria-label="From date" />
+          <Input type="date" name="to" defaultValue={sp.to ?? ""} aria-label="To date" />
           <div className="flex gap-2">
-            <button className={buttonClass("primary", "md", "flex-1")} type="submit">Filter</button>
-            <Link href="/audit" className={buttonClass("ghost", "md")}>Reset</Link>
+            <button className={buttonClass("primary", "md", "flex-1")} type="submit">Apply filters</button>
+            <Link href="/audit" className={buttonClass("ghost", "md")}>Clear filters</Link>
           </div>
         </form>
       </Card>
 
       <Card>
         {logs.length === 0 ? (
-          <EmptyState icon={ShieldCheck} title="Koi record nahi mila" description="Filter badal kar dekhein." />
+          <EmptyState icon={ShieldCheck} title="No records found" description="Try changing the filters." />
         ) : (
           <>
             <div className="hidden md:block">
               <Table>
                 <thead>
-                  <tr><th>Samay (IST)</th><th>User</th><th>Action</th><th>Entity</th><th>Details</th><th>IP</th></tr>
+                  <tr><th>Time (IST)</th><th>User</th><th>Action</th><th>Entity</th><th>Details</th><th>IP</th></tr>
                 </thead>
                 <tbody>
                   {logs.map((l) => (
@@ -147,8 +147,8 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
         <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm">
           <p className="tnum text-fg-muted">{total.toLocaleString("en-IN")} records · Page {page}/{pages}</p>
           <div className="flex gap-2">
-            {page > 1 ? <Link href={qs(page - 1)} className={buttonClass("outline", "sm")} aria-label="Pichhla page"><ChevronLeft className="h-4 w-4" /></Link> : null}
-            {page < pages ? <Link href={qs(page + 1)} className={buttonClass("outline", "sm")} aria-label="Agla page"><ChevronRight className="h-4 w-4" /></Link> : null}
+            {page > 1 ? <Link href={qs(page - 1)} className={buttonClass("outline", "icon")} aria-label="Previous page"><ChevronLeft className="h-4 w-4" /></Link> : null}
+            {page < pages ? <Link href={qs(page + 1)} className={buttonClass("outline", "icon")} aria-label="Next page"><ChevronRight className="h-4 w-4" /></Link> : null}
           </div>
         </div>
       </Card>

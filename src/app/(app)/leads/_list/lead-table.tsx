@@ -53,7 +53,7 @@ export function LeadTable({ rows, canBulk, agents }: { rows: LeadRow[]; canBulk:
       const ids = [...sel];
       const res = kind === "assign" ? await bulkAssign(ids, value) : await bulkStatus(ids, value);
       if (res.ok) {
-        toast.success(`${res.data} leads: ${res.message}`);
+        toast.success(`${res.data} leads: ${(res.message ?? "updated").toLowerCase()}`);
         setSel(new Set());
         router.refresh();
       } else toast.error(res.error);
@@ -65,12 +65,12 @@ export function LeadTable({ rows, canBulk, agents }: { rows: LeadRow[]; canBulk:
       {canBulk && sel.size > 0 && (
         <div className="animate-in sticky top-14 z-20 mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/30 bg-primary-soft p-3 lg:top-2">
           <span className="tnum text-sm font-medium text-primary">{sel.size} selected</span>
-          <Select aria-label="Agent ko assign karein" defaultValue="" disabled={pending} onChange={(e) => { doBulk("assign", e.target.value); e.target.value = ""; }} className="h-9 w-auto min-w-40 bg-surface">
-            <option value="" disabled>Assign karein…</option>
+          <Select aria-label="Assign to agent" defaultValue="" disabled={pending} onChange={(e) => { doBulk("assign", e.target.value); e.target.value = ""; }} className="h-10 w-auto min-w-40 bg-surface">
+            <option value="" disabled>Assign to…</option>
             {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select>
-          <Select aria-label="Status badlein" defaultValue="" disabled={pending} onChange={(e) => { doBulk("status", e.target.value); e.target.value = ""; }} className="h-9 w-auto min-w-36 bg-surface">
-            <option value="" disabled>Status badlein…</option>
+          <Select aria-label="Change status" defaultValue="" disabled={pending} onChange={(e) => { doBulk("status", e.target.value); e.target.value = ""; }} className="h-10 w-auto min-w-36 bg-surface">
+            <option value="" disabled>Change status…</option>
             {LEAD_STATUSES.map((s) => <option key={s} value={s}>{LEAD_STATUS_LABEL[s]}</option>)}
           </Select>
           <Button variant="ghost" size="sm" onClick={() => setSel(new Set())} disabled={pending}>Clear</Button>
@@ -87,7 +87,7 @@ export function LeadTable({ rows, canBulk, agents }: { rows: LeadRow[]; canBulk:
                 <th className="w-10">
                   <input
                     type="checkbox"
-                    aria-label="Sab select karein"
+                    aria-label="Select all"
                     checked={all}
                     onChange={() => setSel(all ? new Set() : new Set(rows.map((r) => r.id)))}
                     className="h-4 w-4 cursor-pointer accent-[var(--primary)]"
@@ -109,7 +109,7 @@ export function LeadTable({ rows, canBulk, agents }: { rows: LeadRow[]; canBulk:
               <tr key={r.id} className={cn("cursor-pointer", sel.has(r.id) && "bg-primary-soft/50")} onClick={() => router.push(`/leads/${r.id}`)}>
                 {canBulk && (
                   <td onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" aria-label={`${r.name} select karein`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} className="h-4 w-4 cursor-pointer accent-[var(--primary)]" />
+                    <input type="checkbox" aria-label={`Select ${r.name}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} className="h-4 w-4 cursor-pointer accent-[var(--primary)]" />
                   </td>
                 )}
                 <td>
@@ -135,7 +135,7 @@ export function LeadTable({ rows, canBulk, agents }: { rows: LeadRow[]; canBulk:
           <li key={r.id} className={cn("flex items-stretch gap-2 rounded-2xl border border-border bg-surface shadow-card", sel.has(r.id) && "border-primary/40 bg-primary-soft/40")}>
             {canBulk && (
               <label className="flex cursor-pointer items-center pl-3">
-                <input type="checkbox" aria-label={`${r.name} select karein`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} className="h-5 w-5 accent-[var(--primary)]" />
+                <input type="checkbox" aria-label={`Select ${r.name}`} checked={sel.has(r.id)} onChange={() => toggle(r.id)} className="h-5 w-5 accent-[var(--primary)]" />
               </label>
             )}
             <Link href={`/leads/${r.id}`} className="min-w-0 flex-1 p-3.5 active:opacity-70">

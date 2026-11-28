@@ -1,41 +1,42 @@
 import type { Funnel } from "./_stats";
 
+// `match` also covers common Hinglish phrasings, because agents often type what the customer said.
 export const OBJECTIONS: { key: string; match: RegExp; reply: string; tips: string[] }[] = [
   {
-    key: "Annual fee zyada hai",
-    match: /fee|charge|paisa|mehenga|costly|annual/i,
-    reply: "Bilkul samajh sakta hoon. Is card ki annual fee aapke ek saal ke spend par waive ho sakti hai, aur cashback/rewards se fee se zyada wapas mil jaata hai. Agar aap fee bilkul nahi chahte, to main aapko ek lifetime free card bhi bata sakta hoon.",
-    tips: ["Fee waiver ki spend limit saaf batayein", "LTF option ready rakhein", "Kabhi 'free' bolkar fee na chhupayein"],
+    key: "Annual fee is too high",
+    match: /fee|charge|paisa|mehenga|costly|expensive|annual/i,
+    reply: "I understand. The annual fee on this card can be waived once you reach the yearly spend limit, and the cashback and rewards usually return more than the fee. If you would rather pay no fee at all, I can suggest a lifetime free card instead.",
+    tips: ["State the fee waiver spend limit clearly", "Keep a lifetime free option ready", "Never hide a fee by calling the card free"],
   },
   {
-    key: "CIBIL kam hai",
+    key: "My CIBIL is low",
     match: /cibil|score|credit score|loan default/i,
-    reply: "Koi baat nahi. CIBIL kam ho to bhi FD ke against secured card mil jaata hai, jo time par bill bharne se aapka CIBIL 6-12 mahine mein sudhaar deta hai. Uske baad aap bade card ke liye eligible ho jaayenge.",
-    tips: ["Secured / FD card suggest karein", "Approval ka promise na karein", "Pehle ke rejection ke baare mein poochhein"],
+    reply: "That's fine. With a low CIBIL score you can still get a secured card against a fixed deposit. Paying its bill on time improves your score in 6 to 12 months, and after that you can qualify for a bigger card.",
+    tips: ["Suggest a secured (FD-backed) card", "Do not promise approval", "Ask about earlier rejections"],
   },
   {
-    key: "Pehle se card hai",
-    match: /pehle se|already|existing|ek card/i,
-    reply: "Bahut badhiya, iska matlab aapki credit history achhi hai. Ek doosra card alag category mein zyada benefit deta hai, jaise online shopping ya fuel par, aur aapki credit limit badhne se CIBIL bhi improve hota hai.",
-    tips: ["Unke current card ka use poochhein", "Jo benefit missing hai wo highlight karein"],
+    key: "I already have a card",
+    match: /pehle se|already|existing|ek card|have a card/i,
+    reply: "That's good news, it means you already have a credit history. A second card gives you more benefits in a different category, such as online shopping or fuel, and a higher total credit limit also helps your CIBIL score.",
+    tips: ["Ask how they use their current card", "Highlight the benefit they are missing"],
   },
   {
-    key: "Baad mein call karo",
-    match: /baad|later|busy|abhi nahi|time nahi/i,
-    reply: "Zaroor. Bas 30 second mein bata deta hoon ki ye aapke liye kyun faydemand hai, phir aap batayein kab call karoon. Kal shaam 6 baje theek rahega?",
-    tips: ["Specific time lock karein", "Follow-up turant set karein", "Link WhatsApp par bhejne ki permission lein"],
+    key: "Call me later",
+    match: /baad|later|busy|abhi nahi|time nahi|no time/i,
+    reply: "Of course. Let me take 30 seconds to explain why this is useful for you, and then you can tell me when to call back. Would tomorrow at 6 PM work?",
+    tips: ["Agree on a specific time", "Set the follow-up right away", "Ask permission to send the link on WhatsApp"],
   },
   {
-    key: "Online fraud ka darr",
-    match: /fraud|scam|safe|darr|trust|bharosa/i,
-    reply: "Aapka darr bilkul sahi hai. Ye application seedha bank ke official partner GroMo ke secure link se hota hai. Main aapse kabhi OTP, CVV ya PIN nahi maangunga, aur aap bank ki website par bhi card details check kar sakte hain.",
-    tips: ["Kabhi OTP/CVV na maangein", "Bank ka naam aur official page batayein", "Customer ko khud apply karne dein"],
+    key: "Worried about online fraud",
+    match: /fraud|scam|safe|darr|trust|bharosa|worried/i,
+    reply: "You are right to be careful. The application goes through a secure link from GroMo, an official partner of the bank. I will never ask you for an OTP, CVV or PIN, and you can check the card details on the bank's own website as well.",
+    tips: ["Never ask for an OTP or CVV", "Name the bank and its official page", "Let the customer fill in the application themselves"],
   },
   {
-    key: "Documents nahi hain",
+    key: "I don't have documents",
     match: /document|kyc|pan|aadhaar|salary slip|papers/i,
-    reply: "Zyada documents nahi chahiye. Zyaadatar cards mein sirf PAN aur Aadhaar se video KYC ho jaata hai, wo bhi phone par 5 minute mein. Salary slip kai cards mein zaroori nahi hoti.",
-    tips: ["PAN + Aadhaar ready rakhne ko bolein", "Video KYC process samjhayein"],
+    reply: "You don't need many documents. For most cards, PAN and Aadhaar are enough, and the video KYC takes about 5 minutes on your phone. Many cards do not need a salary slip.",
+    tips: ["Ask them to keep PAN and Aadhaar ready", "Explain the video KYC steps"],
   },
 ];
 
@@ -44,23 +45,23 @@ export function fallbackObjection(text: string) {
   return hit
     ? { reply: hit.reply, tips: hit.tips }
     : {
-        reply: "Main aapki baat samajh raha hoon. Kya aap thoda batayenge ki aapko sabse zyada kis baat ki chinta hai? Uske hisaab se main aapko sahi option bataunga, koi zabardasti nahi hai.",
-        tips: ["Open question poochhein", "Customer ki baat dohraakar confirm karein", "Honest rahein, approval promise na karein"],
+        reply: "I understand. Could you tell me a little more about what concerns you most? I will suggest the right option based on that, and there is no pressure to apply.",
+        tips: ["Ask an open question", "Repeat the customer's point to confirm it", "Stay honest and do not promise approval"],
       };
 }
 
 export function fallbackScript(card: string) {
-  const c = card || "aapke liye sahi credit card";
+  const c = card || "the right credit card for you";
   return {
-    opening: `Namaste {name} ji, main {agent} bol raha hoon. Aapne credit card mein interest dikhaya tha, kya 2 minute baat kar sakte hain?`,
+    opening: `Hello {name}, this is {agent}. You showed interest in a credit card. Do you have 2 minutes to talk?`,
     discovery: [
-      "Aap salaried hain ya apna business karte hain?",
-      "Aapki monthly income lagbhag kitni hai?",
-      "Kya aapke paas pehle se koi credit card hai?",
-      "Aap zyada kharcha kahan karte hain — online shopping, fuel, travel ya groceries?",
+      "Are you salaried, or do you run your own business?",
+      "What is your approximate monthly income?",
+      "Do you already have a credit card?",
+      "Where do you spend the most: online shopping, fuel, travel or groceries?",
     ],
-    pitch: `Aapke profile ke hisaab se ${c} aapko best rahega. Iske benefits aur fees main abhi WhatsApp par link ke saath bhej deta hoon, apply karne mein 5 minute lagte hain.`,
-    close: "Main link bhej raha hoon. Kya aap abhi apply kar lenge ya main shaam ko ek baar yaad dila doon?",
+    pitch: `Based on your profile, ${c} is the best fit. I will send its benefits and fees on WhatsApp with the application link. Applying takes about 5 minutes.`,
+    close: "I am sending the link now. Will you apply right away, or shall I remind you this evening?",
     objections: OBJECTIONS.slice(0, 4).map((o) => ({ objection: o.key, reply: o.reply })),
   };
 }
@@ -70,19 +71,19 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 export function fallbackCoach(me: Funnel, avg: Funnel) {
   const strengths: string[] = [];
   const improve: { issue: string; action: string }[] = [];
-  if (me.calls >= avg.calls) strengths.push(`Calls team average se zyada hain (${me.calls} vs ${avg.calls})`);
-  else improve.push({ issue: `Calls kam hain (${me.calls} vs team ${avg.calls})`, action: "Roz subah 10-1 aur shaam 5-8 calling block rakho, Calling page ka queue use karo." });
+  if (me.calls >= avg.calls) strengths.push(`Calls are above the team average (${me.calls} vs ${avg.calls})`);
+  else improve.push({ issue: `Calls are low (${me.calls} vs team ${avg.calls})`, action: "Block 10 AM to 1 PM and 5 PM to 8 PM for calling every day, and work through the queue on the Calling page." });
   const connect = pct(me.connected, me.calls), aConnect = pct(avg.connected, avg.calls);
-  if (connect >= aConnect) strengths.push(`Connect rate achha hai (${connect}%)`);
-  else improve.push({ issue: `Connect rate ${connect}% hai (team ${aConnect}%)`, action: "No-answer leads ko alag time par dobara call karo aur pehle WhatsApp intro bhejo." });
+  if (connect >= aConnect) strengths.push(`Connect rate is good (${connect}%)`);
+  else improve.push({ issue: `Connect rate is ${connect}% (team ${aConnect}%)`, action: "Call no-answer leads again at a different time of day, and send a WhatsApp intro first." });
   const link = pct(me.linksSent, me.connected), aLink = pct(avg.linksSent, avg.connected);
-  if (link < aLink) improve.push({ issue: `Connected calls se link kam bhejte ho (${link}% vs ${aLink}%)`, action: "Har interested customer ko call par hi GroMo link bhejo, AI card suggest use karo." });
-  else strengths.push(`Links bhejne mein tez ho (${link}%)`);
+  if (link < aLink) improve.push({ issue: `Few links sent from connected calls (${link}% vs ${aLink}%)`, action: "Send the GroMo link to every interested customer while still on the call, and use the AI card suggestion." });
+  else strengths.push(`Links go out quickly after calls (${link}%)`);
   const appr = pct(me.approved, me.linksSent), aAppr = pct(avg.approved, avg.linksSent);
-  if (appr < aAppr) improve.push({ issue: `Link se approval kam (${appr}% vs ${aAppr}%)`, action: "Link bhejne ke 24 ghante mein follow-up karo, aur eligibility checker se sahi card chuno." });
-  else if (me.approved) strengths.push(`Approval rate badhiya (${appr}%)`);
+  if (appr < aAppr) improve.push({ issue: `Low approval rate from links (${appr}% vs ${aAppr}%)`, action: "Follow up within 24 hours of sending a link, and pick the card with the eligibility checker." });
+  else if (me.approved) strengths.push(`Approval rate is strong (${appr}%)`);
   return {
-    headline: improve.length ? `Sabse bada mauka: ${improve[0].issue.split(" (")[0].toLowerCase()}` : "Shandaar kaam! Isi raftaar ko banaye rakho.",
+    headline: improve.length ? `Biggest opportunity: ${improve[0].issue.split(" (")[0].toLowerCase()}` : "Great work. Keep up this pace.",
     strengths: strengths.slice(0, 3),
     improve: improve.slice(0, 3),
   };

@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { PageHeader } from "@/components/ui/misc";
 import { CardsView } from "./cards-view";
 
-export const metadata = { title: "Cards & Links" };
+export const metadata = { title: "Cards & links" };
 
 export default async function CardsPage() {
   const user = await requireUser();
@@ -14,7 +14,7 @@ export default async function CardsPage() {
   ]);
   return (
     <div className="animate-in">
-      <PageHeader title="Cards & GroMo links" description="Kaunsa card kisko bechna hai, aur aapke apne GroMo links" />
+      <PageHeader title="Cards & GroMo links" description="Which card to pitch to whom, plus your own GroMo links" />
       <CardsView
         isAdmin={isAdmin}
         cards={products.map((p) => ({

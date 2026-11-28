@@ -44,30 +44,30 @@ export function SalesFilters({
     <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" aria-busy={pending}>
       <div className="relative sm:w-64">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Naam ya GroMo reference" className="pl-9" aria-label="Search" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name or GroMo reference" className="pl-9" aria-label="Search sales" />
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Select aria-label="Month" value={sp.get("month") ?? ""} onChange={(e) => set("month", e.target.value)} className="sm:w-40">
-          <option value="">Sab mahine</option>
+          <option value="">All months</option>
           {months.map((m) => (
             <option key={m} value={m}>{monthLabel(m)}</option>
           ))}
         </Select>
         <Select aria-label="Status" value={sp.get("status") ?? ""} onChange={(e) => set("status", e.target.value)} className="sm:w-36">
-          <option value="">Sab status</option>
+          <option value="">All statuses</option>
           {SALE_STATUSES.map((s) => (
             <option key={s} value={s}>{SALE_STATUS_LABEL[s]}</option>
           ))}
         </Select>
         <Select aria-label="Card" value={sp.get("product") ?? ""} onChange={(e) => set("product", e.target.value)} className="sm:w-48">
-          <option value="">Sab cards</option>
+          <option value="">All cards</option>
           {products.map((p) => (
             <option key={p.id} value={p.id}>{p.label}</option>
           ))}
         </Select>
         {agents && (
           <Select aria-label="Agent" value={sp.get("agent") ?? ""} onChange={(e) => set("agent", e.target.value)} className="sm:w-40">
-            <option value="">Sab agents</option>
+            <option value="">All agents</option>
             {agents.map((a) => (
               <option key={a.id} value={a.id}>{a.name}</option>
             ))}
@@ -83,7 +83,7 @@ export function SalesFilters({
           }}
           className="inline-flex h-10 cursor-pointer items-center gap-1 rounded-xl px-3 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg"
         >
-          <X className="h-4 w-4" /> Clear
+          <X className="h-4 w-4" aria-hidden /> Clear filters
         </button>
       )}
     </div>

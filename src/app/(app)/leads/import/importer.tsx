@@ -14,7 +14,7 @@ import { formatNum } from "@/lib/format";
 import { importChunk, type ImportRow } from "./actions";
 
 const FIELDS = [
-  { key: "name", label: "Naam", required: false, match: /^(full\s*)?name|naam|customer/i },
+  { key: "name", label: "Name", required: false, match: /^(full\s*)?name|naam|customer/i },
   { key: "phone", label: "Mobile *", required: true, match: /phone|mobile|number|contact|whatsapp|mob/i },
   { key: "city", label: "City", required: false, match: /city|location|shahar|district/i },
   { key: "income", label: "Monthly income", required: false, match: /income|salary|ctc|kamai/i },
@@ -70,23 +70,23 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
   };
 
   const load = (f: File) => {
-    if (f.size > 5 * 1024 * 1024) return toast.error("File 5MB se badi hai");
-    if (!/\.(csv|txt)$/i.test(f.name)) return toast.error("Sirf CSV file. Excel mein 'Save As → CSV' karein.");
+    if (f.size > 5 * 1024 * 1024) return toast.error("File is larger than 5 MB");
+    if (!/\.(csv|txt)$/i.test(f.name)) return toast.error("CSV files only. In Excel, use Save As → CSV.");
     Papa.parse<Record<string, string>>(f, {
       header: true,
       skipEmptyLines: "greedy",
       transformHeader: (h) => h.trim(),
       complete: (res) => {
         const hs = (res.meta.fields ?? []).filter(Boolean);
-        if (!hs.length || !res.data.length) return toast.error("File khaali hai ya header row nahi hai");
-        if (res.data.length > MAX_ROWS) toast.warning(`Sirf pehli ${formatNum(MAX_ROWS)} rows import hongi`);
+        if (!hs.length || !res.data.length) return toast.error("The file is empty or has no header row");
+        if (res.data.length > MAX_ROWS) toast.warning(`Only the first ${formatNum(MAX_ROWS)} rows will be imported`);
         setFile(f.name);
         setHeaders(hs);
         setData(res.data.slice(0, MAX_ROWS));
         setMap(autoMap(hs));
         setSummary(null);
       },
-      error: () => toast.error("File padh nahi paaye"),
+      error: () => toast.error("Could not read the file"),
     });
   };
 
@@ -100,9 +100,9 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
   };
 
   const start = async () => {
-    if (!map.phone) return toast.error("Mobile number wala column chunein");
-    if (!consent) return toast.error("Consent confirm karein");
-    if (mode === "agent" && canAssign && !agentId) return toast.error("Agent chunein");
+    if (!map.phone) return toast.error("Select the mobile number column");
+    if (!consent) return toast.error("Confirm customer consent");
+    if (mode === "agent" && canAssign && !agentId) return toast.error("Select an agent");
     const rows = data.map(mapped);
     const total: Summary = { created: 0, duplicates: [], invalid: [], failed: null };
     setProgress(0);
@@ -117,7 +117,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
     setProgress(null);
     setSummary(total);
     if (total.failed) toast.error(total.failed);
-    else toast.success(`${formatNum(total.created)} leads import ho gaye`);
+    else toast.success(`${formatNum(total.created)} leads imported`);
   };
 
   // ---------- Summary ----------
@@ -127,25 +127,25 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
         <div className="flex items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-success-soft text-success"><CheckCircle2 className="h-5 w-5" aria-hidden /></span>
           <div>
-            <h2 className="text-lg font-semibold">Import poora hua</h2>
+            <h2 className="text-lg font-semibold">Import complete</h2>
             <p className="text-sm text-fg-muted">{file}</p>
           </div>
         </div>
         <div className="mt-5 grid grid-cols-3 gap-3">
-          <div className="rounded-xl bg-success-soft p-3"><p className="tnum text-2xl font-semibold text-success">{formatNum(summary.created)}</p><p className="text-xs text-fg-muted">Naye leads</p></div>
-          <div className="rounded-xl bg-warning-soft p-3"><p className="tnum text-2xl font-semibold text-warning">{formatNum(summary.duplicates.length)}</p><p className="text-xs text-fg-muted">Duplicate (skip)</p></div>
-          <div className="rounded-xl bg-danger-soft p-3"><p className="tnum text-2xl font-semibold text-danger">{formatNum(summary.invalid.length)}</p><p className="text-xs text-fg-muted">Galat number</p></div>
+          <div className="rounded-xl bg-success-soft p-3"><p className="tnum text-2xl font-semibold text-success">{formatNum(summary.created)}</p><p className="text-xs text-fg-muted">New leads</p></div>
+          <div className="rounded-xl bg-warning-soft p-3"><p className="tnum text-2xl font-semibold text-warning">{formatNum(summary.duplicates.length)}</p><p className="text-xs text-fg-muted">Duplicates skipped</p></div>
+          <div className="rounded-xl bg-danger-soft p-3"><p className="tnum text-2xl font-semibold text-danger">{formatNum(summary.invalid.length)}</p><p className="text-xs text-fg-muted">Invalid numbers</p></div>
         </div>
-        {summary.failed && <p className="mt-4 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">Beech mein ruk gaya: {summary.failed}</p>}
+        {summary.failed && <p className="mt-4 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">Import stopped early: {summary.failed}</p>}
         {summary.duplicates.length > 0 && (
           <p className="mt-4 text-sm text-fg-muted"><span className="font-medium text-fg">Duplicate rows:</span> <span className="tnum">{summary.duplicates.slice(0, 50).join(", ")}{summary.duplicates.length > 50 ? ` … +${summary.duplicates.length - 50}` : ""}</span></p>
         )}
         {summary.invalid.length > 0 && (
-          <p className="mt-2 text-sm text-fg-muted"><span className="font-medium text-fg">Galat number wali rows:</span> <span className="tnum">{summary.invalid.slice(0, 50).join(", ")}{summary.invalid.length > 50 ? ` … +${summary.invalid.length - 50}` : ""}</span></p>
+          <p className="mt-2 text-sm text-fg-muted"><span className="font-medium text-fg">Rows with invalid numbers:</span> <span className="tnum">{summary.invalid.slice(0, 50).join(", ")}{summary.invalid.length > 50 ? ` … +${summary.invalid.length - 50}` : ""}</span></p>
         )}
         <div className="mt-6 flex flex-wrap gap-2">
-          <Link href="/leads?sort=newest" className={buttonClass("primary")}>Leads dekhein</Link>
-          <Button variant="outline" onClick={reset}><RotateCcw className="h-4 w-4" aria-hidden /> Aur import karein</Button>
+          <Link href="/leads?sort=newest" className={buttonClass("primary")}>View leads</Link>
+          <Button variant="outline" onClick={reset}><RotateCcw className="h-4 w-4" aria-hidden /> Import another file</Button>
         </div>
       </Card>
     );
@@ -165,14 +165,14 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
           )}
         >
           <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-primary-soft text-primary"><Upload className="h-6 w-6" aria-hidden /></span>
-          <span className="font-medium">CSV file yahan chhodein ya click karein</span>
-          <span className="mt-1 text-sm text-fg-muted">Max {formatNum(MAX_ROWS)} rows · 5MB. Excel se: File → Save As → CSV</span>
+          <span className="font-medium">Drop a CSV file here or click to browse</span>
+          <span className="mt-1 text-sm text-fg-muted">Max {formatNum(MAX_ROWS)} rows · 5 MB. From Excel: File → Save As → CSV</span>
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); }} />
         </label>
         <Card className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <FileSpreadsheet className="h-5 w-5 text-success" aria-hidden />
-            <p className="text-sm">Format samajhne ke liye sample file download karein</p>
+            <p className="text-sm">Download a sample file to see the expected format</p>
           </div>
           <Button variant="outline" size="sm" onClick={downloadSample}><Download className="h-4 w-4" aria-hidden /> Sample CSV</Button>
         </Card>
@@ -193,12 +193,12 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
             <p className="tnum text-xs text-fg-muted">{formatNum(data.length)} rows · {headers.length} columns</p>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={reset} disabled={busy}>Badlein</Button>
+        <Button variant="ghost" size="sm" onClick={reset} disabled={busy}>Change file</Button>
       </Card>
 
       <Card className="p-5">
-        <h2 className="text-[15px] font-semibold">Columns milayein</h2>
-        <p className="mb-4 text-[13px] text-fg-muted">Humne apne aap match kiya hai. Galat ho to badal dein.</p>
+        <h2 className="text-[15px] font-semibold">Match columns</h2>
+        <p className="mb-4 text-[13px] text-fg-muted">Columns were matched automatically. Correct any that are wrong.</p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {FIELDS.map((f) => (
             <Field key={f.key} label={f.label} htmlFor={`map-${f.key}`}>
@@ -212,7 +212,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
       </Card>
 
       <Card className="overflow-hidden">
-        <div className="px-5 pt-5 pb-2"><h2 className="text-[15px] font-semibold">Preview (pehli 5 rows)</h2></div>
+        <div className="px-5 pt-5 pb-2"><h2 className="text-[15px] font-semibold">Preview (first 5 rows)</h2></div>
         <Table>
           <thead><tr><th>#</th>{FIELDS.map((f) => <th key={f.key}>{f.label.replace(" *", "")}</th>)}</tr></thead>
           <tbody>
@@ -229,12 +229,12 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
       <Card className="space-y-4 p-5">
         {canAssign && (
           <fieldset>
-            <legend className="mb-2 text-[13px] font-medium">Leads kisko milein?</legend>
+            <legend className="mb-2 text-[13px] font-medium">Who should get these leads?</legend>
             <div className="grid gap-2 sm:grid-cols-3">
               {([
-                ["auto", "Auto (barabar baantein)", "Kam leads wale agent ko pehle"],
-                ["agent", "Ek agent ko", "Sab leads ek hi agent ko"],
-                ["none", "Unassigned", "Baad mein assign karenge"],
+                ["auto", "Auto-assign", "Shared evenly, fewest leads first"],
+                ["agent", "One agent", "All leads go to a single agent"],
+                ["none", "Unassigned", "Assign them later"],
               ] as const).map(([v, t, d]) => (
                 <label key={v} className={cn("cursor-pointer rounded-xl border p-3 transition-colors", mode === v ? "border-primary bg-primary-soft" : "border-border hover:bg-surface-2")}>
                   <input type="radio" name="mode" value={v} checked={mode === v} onChange={() => setMode(v)} className="sr-only" disabled={busy} />
@@ -245,7 +245,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
             </div>
             {mode === "agent" && (
               <Select aria-label="Agent" className="mt-3 sm:w-72" value={agentId} onChange={(e) => setAgentId(e.target.value)} disabled={busy}>
-                <option value="">Agent chunein…</option>
+                <option value="">Select agent…</option>
                 {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               </Select>
             )}
@@ -254,12 +254,12 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
         <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-surface-2 p-3">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]" disabled={busy} />
           <span className="text-sm">
-            <span className="font-medium">Main confirm karta/karti hoon ki in sabhi customers ne call/WhatsApp ke liye consent diya hai.</span>
-            <span className="mt-0.5 block text-xs text-fg-muted">DPDP Act 2023. Bina consent wale numbers import na karein.</span>
+            <span className="font-medium">I confirm that all these customers have consented to calls and WhatsApp messages.</span>
+            <span className="mt-0.5 block text-xs text-fg-muted">DPDP Act 2023. Do not import numbers without consent.</span>
           </span>
         </label>
         {!map.phone && (
-          <p className="flex items-center gap-2 text-sm text-warning"><AlertTriangle className="h-4 w-4" aria-hidden /> Mobile number ka column chunna zaroori hai</p>
+          <p className="flex items-center gap-2 text-sm text-warning"><AlertTriangle className="h-4 w-4" aria-hidden /> The mobile number column is required</p>
         )}
         {busy && (
           <div className="space-y-1.5">
@@ -269,7 +269,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
         )}
         <div className="flex justify-end">
           <Button size="lg" onClick={start} loading={busy} disabled={!map.phone || !consent}>
-            {formatNum(data.length)} leads import karein
+            Import {formatNum(data.length)} leads
           </Button>
         </div>
       </Card>

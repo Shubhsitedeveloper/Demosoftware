@@ -11,7 +11,7 @@ export function DetailLogCall({ leadId, status, aiOn }: { leadId: string; status
   const router = useRouter();
   return (
     <Card>
-      <CardHeader title={<span className="flex items-center gap-2"><PhoneCall className="h-4 w-4 text-primary" /> Call log karein</span>} description="Har call ke baad result zaroor save karein" />
+      <CardHeader title={<span className="flex items-center gap-2"><PhoneCall className="h-4 w-4 text-primary" /> Log call</span>} description="Save the result after every call" />
       <CardBody>
         <LogCallForm
           leadId={leadId}

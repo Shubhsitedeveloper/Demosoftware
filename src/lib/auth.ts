@@ -27,8 +27,8 @@ export async function hashPassword(pw: string) {
 }
 
 export function passwordProblem(pw: string): string | null {
-  if (pw.length < 10) return "Password kam se kam 10 characters ka hona chahiye";
-  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return "Password mein letters aur numbers dono hone chahiye";
+  if (pw.length < 10) return "Password must be at least 10 characters";
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return "Password must include both letters and numbers";
   return null;
 }
 
@@ -77,8 +77,8 @@ export async function requireUser(roles?: Role[]): Promise<CurrentUser> {
 /** For server actions: throws instead of redirecting. */
 export async function actionUser(roles?: Role[]): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) throw new Error("Session khatam ho gaya, dobara login karein");
-  if (roles && !roles.includes(user.role)) throw new Error("Aapko ye karne ki permission nahi hai");
+  if (!user) throw new Error("Your session has expired. Please sign in again.");
+  if (roles && !roles.includes(user.role)) throw new Error("You don't have permission to do this");
   return user;
 }
 
@@ -89,7 +89,7 @@ export async function verifyLogin(email: string, password: string): Promise<{ us
   // Constant-ish time: always run bcrypt
   const hash = user?.passwordHash ?? "$2a$12$CwTycUXWue0Thq9StjUM0uJ8.EXAMPLEHASHPADDINGxxxxxxxxxx";
   if (user?.lockedUntil && user.lockedUntil > new Date()) {
-    return { error: `Account ${LOCK_MINUTES} minute ke liye lock hai. Baad mein try karein.` };
+    return { error: `Account is locked for ${LOCK_MINUTES} minutes. Try again later.` };
   }
   const ok = await bcrypt.compare(password, hash).catch(() => false);
   if (!user || !ok || !user.active) {
@@ -103,7 +103,7 @@ export async function verifyLogin(email: string, password: string): Promise<{ us
         },
       });
     }
-    return { error: "Email ya password galat hai" };
+    return { error: "Incorrect email or password" };
   }
   await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
   return { userId: user.id };

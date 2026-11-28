@@ -7,9 +7,9 @@ export default function LeadNotFound() {
   return (
     <EmptyState
       icon={SearchX}
-      title="Lead nahi mila"
-      description="Ye lead delete ho gaya hai ya aapke paas iska access nahi hai."
-      action={<Link href="/leads" className={buttonClass("outline")}>Leads par wapas jaayein</Link>}
+      title="Lead not found"
+      description="This lead was deleted or you do not have access to it."
+      action={<Link href="/leads" className={buttonClass("outline")}>Back to leads</Link>}
     />
   );
 }

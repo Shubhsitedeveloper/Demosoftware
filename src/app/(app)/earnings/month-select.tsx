@@ -15,7 +15,7 @@ export function MonthSelect({ months, value }: { months: string[]; value: string
     <div className="relative" aria-busy={pending}>
       <CalendarDays className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
       <Select
-        aria-label="Mahina chunein"
+        aria-label="Select month"
         value={value}
         className="w-48 pl-9"
         onChange={(e) => {

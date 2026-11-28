@@ -10,11 +10,11 @@ import { ROLES } from "@/lib/constants";
 import { monthKey } from "@/lib/format";
 
 const userSchema = z.object({
-  name: z.string().trim().min(2, "Naam kam se kam 2 akshar ka ho").max(80),
-  email: z.string().trim().toLowerCase().email("Sahi email daalein").max(200),
+  name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
+  email: z.string().trim().toLowerCase().email("Enter a valid email").max(200),
   role: z.enum(ROLES),
   leaderId: z.string().optional().nullable(),
-  payoutShare: z.coerce.number().int().min(0, "Share 0-100 ke beech").max(100, "Share 0-100 ke beech"),
+  payoutShare: z.coerce.number().int().min(0, "Share must be between 0 and 100").max(100, "Share must be between 0 and 100"),
   gromoId: z.string().trim().max(40).optional().nullable(),
   phone: z.string().trim().max(20).optional().nullable(),
 });
@@ -39,7 +39,7 @@ function readUser(form: FormData) {
 async function validLeader(leaderId: string | null | undefined, role: string) {
   if (!leaderId || role !== "AGENT") return null;
   const l = await db.user.findUnique({ where: { id: leaderId }, select: { role: true, active: true } });
-  if (!l || l.role !== "TEAM_LEADER") throw new Error("Team Leader sahi nahi hai");
+  if (!l || l.role !== "TEAM_LEADER") throw new Error("Select a valid team leader");
   return leaderId;
 }
 
@@ -50,7 +50,7 @@ export async function createUserAction(form: FormData) {
     const password = String(form.get("password") ?? "");
     const problem = passwordProblem(password);
     if (problem) throw new Error(problem);
-    if (await db.user.findUnique({ where: { email: data.email } })) throw new Error("Is email se user pehle se hai");
+    if (await db.user.findUnique({ where: { email: data.email } })) throw new Error("A user with this email already exists");
     const leaderId = await validLeader(data.leaderId, data.role);
     const u = await db.user.create({
       data: { ...data, leaderId, passwordHash: await hashPassword(password) },
@@ -58,7 +58,7 @@ export async function createUserAction(form: FormData) {
     await audit(me.id, "user.create", "user", u.id, { email: u.email, role: u.role });
     revalidatePath("/team");
     return { id: u.id };
-  }, "User ban gaya");
+  }, "User created");
 }
 
 export async function updateUserAction(id: string, form: FormData) {
@@ -66,14 +66,14 @@ export async function updateUserAction(id: string, form: FormData) {
     const me = await actionUser(["ADMIN"]);
     const data = readUser(form);
     const existing = await db.user.findUnique({ where: { id } });
-    if (!existing) throw new Error("User nahi mila");
+    if (!existing) throw new Error("User not found");
     const clash = await db.user.findUnique({ where: { email: data.email } });
-    if (clash && clash.id !== id) throw new Error("Ye email kisi aur user ka hai");
+    if (clash && clash.id !== id) throw new Error("This email belongs to another user");
     if (existing.role === "ADMIN" && data.role !== "ADMIN") {
       const admins = await db.user.count({ where: { role: "ADMIN", active: true } });
-      if (admins <= 1) throw new Error("Aakhri Admin ka role nahi badal sakte");
+      if (admins <= 1) throw new Error("You can't change the role of the last admin");
     }
-    if (id === me.id && data.role !== "ADMIN") throw new Error("Apna khud ka Admin role nahi hata sakte");
+    if (id === me.id && data.role !== "ADMIN") throw new Error("You can't remove your own admin role");
     const leaderId = await validLeader(data.leaderId, data.role);
     await db.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { ...data, leaderId } });
@@ -87,18 +87,18 @@ export async function updateUserAction(id: string, form: FormData) {
     );
     await audit(me.id, "user.update", "user", id, changed);
     revalidatePath("/team");
-  }, "User update ho gaya");
+  }, "User updated");
 }
 
 export async function setActiveAction(id: string, active: boolean) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
-    if (id === me.id && !active) throw new Error("Aap khud ko deactivate nahi kar sakte");
+    if (id === me.id && !active) throw new Error("You can't deactivate your own account");
     const u = await db.user.findUnique({ where: { id } });
-    if (!u) throw new Error("User nahi mila");
+    if (!u) throw new Error("User not found");
     if (!active && u.role === "ADMIN") {
       const admins = await db.user.count({ where: { role: "ADMIN", active: true } });
-      if (admins <= 1) throw new Error("Aakhri Admin ko deactivate nahi kar sakte");
+      if (admins <= 1) throw new Error("You can't deactivate the last admin");
     }
     await db.$transaction([
       db.user.update({ where: { id }, data: { active } }),
@@ -106,7 +106,7 @@ export async function setActiveAction(id: string, active: boolean) {
     ]);
     await audit(me.id, active ? "user.reactivate" : "user.deactivate", "user", id, { email: u.email });
     revalidatePath("/team");
-  }, active ? "User active ho gaya" : "User deactivate ho gaya");
+  }, active ? "User reactivated" : "User deactivated");
 }
 
 export async function resetPasswordAction(id: string, password: string) {
@@ -115,14 +115,14 @@ export async function resetPasswordAction(id: string, password: string) {
     const problem = passwordProblem(password);
     if (problem) throw new Error(problem);
     const u = await db.user.findUnique({ where: { id } });
-    if (!u) throw new Error("User nahi mila");
+    if (!u) throw new Error("User not found");
     await db.$transaction([
       db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password), failedLogins: 0, lockedUntil: null } }),
       db.session.deleteMany({ where: { userId: id } }),
     ]);
     await audit(me.id, "user.password_reset", "user", id, { email: u.email });
     revalidatePath("/team");
-  }, "Password reset ho gaya, user ke sab devices se logout");
+  }, "Password reset. The user is signed out on all devices.");
 }
 
 export async function unlockAction(id: string) {
@@ -131,7 +131,7 @@ export async function unlockAction(id: string) {
     await db.user.update({ where: { id }, data: { failedLogins: 0, lockedUntil: null } });
     await audit(me.id, "user.unlock", "user", id);
     revalidatePath("/team");
-  }, "Account unlock ho gaya");
+  }, "Account unlocked");
 }
 
 const targetSchema = z.object({
@@ -144,9 +144,9 @@ export async function updateTargetAction(userId: string, form: FormData) {
   return run(async () => {
     const me = await actionUser(["ADMIN", "TEAM_LEADER"]);
     const target = await db.user.findUnique({ where: { id: userId }, select: { leaderId: true } });
-    if (!target) throw new Error("User nahi mila");
+    if (!target) throw new Error("User not found");
     if (me.role === "TEAM_LEADER" && target.leaderId !== me.id) {
-      throw new Error("Sirf apni team ke targets badal sakte hain");
+      throw new Error("You can only change targets for your own team");
     }
     const data = targetSchema.parse(Object.fromEntries(form));
     const month = monthKey();
@@ -157,5 +157,5 @@ export async function updateTargetAction(userId: string, form: FormData) {
     });
     await audit(me.id, "target.update", "target", userId, { month, ...data });
     revalidatePath("/team");
-  }, "Target save ho gaya");
+  }, "Target saved");
 }

@@ -34,7 +34,7 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
     <Card>
       <CardHeader
         title={<span className="flex items-center gap-2"><Flame className="h-4 w-4 text-danger" /> Lead score</span>}
-        description="Kitne chance hain sale ke"
+        description="How likely this lead is to convert"
         action={
           <Button
             size="sm"
@@ -46,12 +46,12 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
                 const r = await aiScoreAction(leadId);
                 if (!r.ok) return void toast.error(r.error);
                 setNext(r.data.nextAction || null);
-                toast.success(r.data.ai ? "AI ne score update kiya" : "Score dobara calculate hua");
+                toast.success(r.data.ai ? "AI updated the score" : "Score recalculated");
                 router.refresh();
               })
             }
           >
-            {!pending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "AI se check karo" : "Recalculate"}
+            {!pending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "Check with AI" : "Recalculate"}
           </Button>
         }
       />
@@ -66,7 +66,7 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
             {reasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-fg-subtle" />{r}</li>)}
           </ul>
         )}
-        {next && <p className="mt-3 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-accent"><b>Agla step:</b> {next}</p>}
+        {next && <p className="mt-3 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-accent"><b>Next step:</b> {next}</p>}
       </CardBody>
     </Card>
   );
@@ -74,7 +74,7 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
 
 export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; matches: MatchView[]; aiOn: boolean; send: Omit<SendLinkProps, "open" | "onClose" | "defaultProductId"> }) {
   const [pending, start] = useTransition();
-  const [lang, setLang] = useState("Hinglish");
+  const [lang, setLang] = useState("English");
   const [pitch, setPitch] = useState<{ bestCardId: string; why: string; pitch: string; caution: string | null; backupCardId: string | null; ai: boolean } | null>(null);
   const [showBlocked, setShowBlocked] = useState(false);
   const [sendFor, setSendFor] = useState<string | null>(null);
@@ -85,24 +85,24 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
   return (
     <Card>
       <CardHeader
-        title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" /> Card suggest</span>}
-        description="Eligibility + commission ke hisaab se"
+        title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" /> Card suggestions</span>}
+        description="Ranked by eligibility and commission"
       />
       <CardBody className="space-y-3">
         {eligible.length === 0 ? (
           <p className="rounded-xl bg-warning-soft px-3 py-2.5 text-[13px] text-warning">
-            Is profile ke liye koi card eligible nahi dikh raha. Income aur CIBIL check karein, ya secured (FD) card pitch karein.
+            No card looks eligible for this profile. Check income and CIBIL, or pitch a secured (FD-backed) card.
           </p>
         ) : (
           <>
             <div className="flex items-center gap-2">
               <select
-                aria-label="Bhasha"
+                aria-label="Language"
                 value={lang}
                 onChange={(e) => setLang(e.target.value)}
-                className="h-9 rounded-lg border border-border-strong bg-surface px-2 text-[13px]"
+                className="h-10 rounded-lg border border-border-strong bg-surface px-2 text-[13px]"
               >
-                <option>Hinglish</option><option>English</option><option>Hindi</option>
+                <option>English</option><option>Hinglish</option><option>Hindi</option>
               </select>
               <Button
                 size="sm"
@@ -117,12 +117,12 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
                   })
                 }
               >
-                {!pending && <Sparkles className="h-3.5 w-3.5 text-accent" />} {aiOn ? "AI se pitch banao" : "Pitch banao"}
+                {!pending && <Sparkles className="h-3.5 w-3.5 text-accent" />} {aiOn ? "Write pitch with AI" : "Write pitch"}
               </Button>
             </div>
             {pitch && (
               <div className="animate-in rounded-xl border border-accent/30 bg-accent-soft p-3 text-[13px]">
-                <p className="font-medium text-accent">Bolo: </p>
+                <p className="font-medium text-accent">Say this:</p>
                 <p className="mt-0.5 text-fg">&ldquo;{pitch.pitch}&rdquo;</p>
                 <p className="mt-2 text-fg-muted">{pitch.why}</p>
                 {pitch.caution && <p className="mt-2 flex gap-1.5 text-warning"><TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />{pitch.caution}</p>}
@@ -138,7 +138,7 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
                         <span className="truncate">{m.bank} {m.name}</span>
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1.5">
-                        {(pitch ? m.id === pitch.bestCardId : i === 0) && <Badge tone="success">Best</Badge>}
+                        {(pitch ? m.id === pitch.bestCardId : i === 0) && <Badge tone="success">Best fit</Badge>}
                         {m.ltf ? <Badge tone="info">Lifetime free</Badge> : <Badge>Fee {formatINR(m.annualFee)}</Badge>}
                       </div>
                     </div>
@@ -149,7 +149,7 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
                   </div>
                   {m.reasons.length > 0 && <p className="mt-2 text-xs text-fg-muted">{m.reasons.join(" · ")}</p>}
                   <Button size="sm" variant="outline" className="mt-2.5 w-full" onClick={() => setSendFor(m.id)} disabled={send.dnc}>
-                    <Send className="h-3.5 w-3.5" /> Ye link bhejo
+                    <Send className="h-3.5 w-3.5" /> Send this link
                   </Button>
                 </li>
               ))}
@@ -159,7 +159,7 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
         {blocked.length > 0 && (
           <div>
             <button type="button" onClick={() => setShowBlocked(!showBlocked)} className="flex cursor-pointer items-center gap-1 text-[13px] text-fg-muted hover:text-fg" aria-expanded={showBlocked}>
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showBlocked ? "rotate-180" : ""}`} /> {blocked.length} card eligible nahi
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showBlocked ? "rotate-180" : ""}`} /> {blocked.length} {blocked.length === 1 ? "card" : "cards"} not eligible
             </button>
             {showBlocked && (
               <ul className="mt-2 space-y-1.5 text-xs">

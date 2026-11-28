@@ -40,13 +40,13 @@ const CITIES = ["Delhi", "Noida", "Gurugram", "Lucknow", "Jaipur", "Mumbai", "Pu
 const SOURCES = ["CSV", "Facebook", "Website", "Referral", "Walk-in"];
 const EMP = ["SALARIED", "SALARIED", "SALARIED", "SELF_EMPLOYED", "BUSINESS", "STUDENT"];
 const NOTES = [
-  "Customer interested hai, salary ₹45K. Kal shaam call karne ko bola.",
-  "Annual fee ko lekar doubt tha, LTF card suggest kiya.",
-  "Already 2 cards hain, cashback card chahiye.",
-  "Busy tha, weekend pe baat karega.",
-  "Link bhej diya WhatsApp pe, apply karega aaj.",
-  "CIBIL ke baare mein unsure hai.",
-  "Wife se discuss karke batayega.",
+  "Customer is interested, salary 45K. Asked to call tomorrow evening.",
+  "Had doubts about the annual fee, suggested a lifetime-free card.",
+  "Already has 2 cards, wants a cashback card.",
+  "Was busy, will talk on the weekend.",
+  "Sent the link on WhatsApp, will apply today.",
+  "Not sure about his CIBIL score.",
+  "Will discuss with family and confirm.",
 ];
 
 async function main() {
@@ -93,7 +93,7 @@ async function main() {
       await db.productLink.create({ data: { userId: a.id, productId: p.id, url: `${p.defaultLink}?ref=${a.gromoId}` } });
 
   for (const t of DEFAULT_TEMPLATES) await db.template.create({ data: t });
-  await db.setting.createMany({ data: [{ key: "agencyName", value: "Shubh Card Point" }, { key: "defaultShare", value: "70" }, { key: "aiLanguage", value: "Hinglish" }] });
+  await db.setting.createMany({ data: [{ key: "agencyName", value: "Shubh Card Point" }, { key: "defaultShare", value: "70" }, { key: "aiLanguage", value: "English" }] });
 
   const month = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 7);
   for (const a of [...agents, tl]) await db.target.create({ data: { userId: a.id, month, callsPerDay: 60, sales: between(15, 25), earning: 30000 } });
@@ -169,7 +169,7 @@ async function main() {
           reference: `GRM${between(1000000, 9999999)}`,
         },
       });
-      await db.activity.create({ data: { leadId: lead.id, userId: agent.id, type: "LINK", note: `${prod.bank} ${prod.name} ka GroMo link bheja`, createdAt: daysAgo(sentDay) } });
+      await db.activity.create({ data: { leadId: lead.id, userId: agent.id, type: "LINK", note: `Sent GroMo link for ${prod.bank} ${prod.name}`, createdAt: daysAgo(sentDay) } });
     }
     n++;
   }

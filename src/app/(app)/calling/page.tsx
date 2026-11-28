@@ -14,7 +14,7 @@ export default async function CallingPage() {
   const lead = first ? await toCallingLead(user, first) : null;
   return (
     <div className="animate-in">
-      <PageHeader title="Calling mode" description="Ek ke baad ek lead. Pehle follow-ups, phir hot leads, phir naye leads." />
+      <PageHeader title="Calling mode" description="One lead at a time: due follow-ups first, then hot leads, then new leads." />
       <CallingClient initialLead={lead} initialProgress={progress} initialRemaining={remaining} aiOn={aiEnabled()} agentName={user.name.split(" ")[0]} />
     </div>
   );
