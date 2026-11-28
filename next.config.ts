@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== "production";
-// Baseline policy for every response. Set CSP_STRICT="true" to add a per-request nonce policy on top (see src/proxy.ts).
+// Baseline policy for every response. Pages also get a stricter per-request nonce policy from src/proxy.ts (on by default).
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,

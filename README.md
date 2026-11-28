@@ -50,7 +50,7 @@ You need Node 20+ and a PostgreSQL database (local Postgres, or a free Neon data
 
 ```bash
 npm install
-cp .env.example .env      # set DATABASE_URL, ENCRYPTION_KEY and HASH_KEY (commands are in the file)
+cp .env.example .env      # set DATABASE_URL, DATABASE_URL_UNPOOLED, ENCRYPTION_KEY and HASH_KEY (commands are in the file)
 npm run setup             # creates the tables and loads demo data
 npm run dev               # open http://localhost:3000
 ```
@@ -65,6 +65,8 @@ To enable AI, create a Google Gemini API key at https://aistudio.google.com/apik
 | Variable | Needed | What it is |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL connection string |
+| `DATABASE_URL_UNPOOLED` | yes | Direct (non-pooled) connection used for schema changes. Neon sets it; elsewhere repeat `DATABASE_URL` |
+| `LINK_HOSTS` | no | Comma-separated domains allowed for agents' application links (e.g. your GroMo link domain) |
 | `ENCRYPTION_KEY` | yes | 32 random bytes, base64. Encrypts phone numbers. **Back it up**: without it stored numbers cannot be read |
 | `HASH_KEY` | yes | 32 random bytes, base64. Used for duplicate checks and the Do-Not-Call list |
 | `GEMINI_API_KEY` | no | Turns AI on |
@@ -78,7 +80,7 @@ To enable AI, create a Google Gemini API key at https://aistudio.google.com/apik
 1. In Vercel, import this GitHub repository as a new project.
 2. Storage → add a **Neon** Postgres database and connect it to the project (this sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`).
 3. Project → Settings → Environment Variables: add `ENCRYPTION_KEY` and `HASH_KEY` (generate each with `openssl rand -base64 32`), and `GEMINI_API_KEY` if you want AI.
-4. Deploy. The `vercel-build` script runs `prisma generate`, creates or updates the tables with `prisma db push`, then builds.
+4. Deploy. The `vercel-build` script runs `prisma generate`, creates or updates the tables with `prisma db push` (production deployments only; previews never touch the schema), then builds.
 5. Create your first admin against the production database (never the demo seed, which wipes all data and refuses to run on a database that already has users):
    `ADMIN_EMAIL=you@agency.in ADMIN_PASSWORD='a-long-password-1' ADMIN_NAME='Your Name' DATABASE_URL=... npm run create-admin`
 

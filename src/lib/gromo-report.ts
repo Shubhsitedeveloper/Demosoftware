@@ -11,7 +11,9 @@ const norm = (raw: string) => raw.toLowerCase().replace(/[_\-/]+/g, " ").replace
 // Order matters: negatives are checked before positives ("unsuccessful", "kyc incomplete", "not approved").
 const REJECTED = /\b(reject(ed|ion)?|declin(e|ed)|fail(ed|ure)?|cancel(l?ed)?|ineligible|not eligible|not approved|disapproved|unsuccessful|denied|dropped|expired|closed lost)\b/;
 const PENDING = /\b(incomplete|pending|in progress|inprogress|processing|under review|in review|awaiting|initiated|applied|submitted|kyc|verification|verifying|login done|logged in|on hold|hold)\b/;
-const APPROVED = /\b(approved|approval done|success|successful|disbursed|issued|card issued|completed|dispatched|activated|card sent|payout done|paid|converted)\b/;
+// "Completed" / "Successful" on their own usually mean the form was finished, not that the bank approved:
+// they are left for the admin to map once.
+const APPROVED = /\b(approved|approval done|disbursed|issued|card issued|card dispatched|dispatched|activated|card sent|payout done|paid|converted)\b/;
 const NEGATOR = /\b(not|non|no|never|pre|without|yet|un|to be|awaited)\b/;
 const LINK = /\b(link sent|link shared|clicked|opened|lead created|new lead)\b/;
 

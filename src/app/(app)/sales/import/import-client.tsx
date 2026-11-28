@@ -255,6 +255,7 @@ export function ReportImport() {
                             {m.from !== m.to && <span className="text-xs text-fg-muted">{SALE_STATUS_LABEL[m.from]} → </span>}
                             <Badge tone={SALE_STATUS_TONE[m.to]}>{SALE_STATUS_LABEL[m.to]}</Badge>
                             {m.correction && <Badge tone="warning" className="ml-1">Correction</Badge>}
+                            {m.removes > 0 && <span className="mt-0.5 block text-xs text-danger">Takes {formatINR(m.removes)} off {m.agent}&apos;s earnings. If already paid, it will show as overpaid.</span>}
                           </td>
                           <td className="tnum text-right whitespace-nowrap">
                             {m.earning != null ? <>{formatINR(m.earning)} <span className="text-xs text-fg-muted">({m.earningFrom ? EARNING_FROM[m.earningFrom] : ""})</span></> : "—"}

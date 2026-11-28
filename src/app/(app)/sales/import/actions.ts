@@ -56,6 +56,8 @@ export type PlanRow = {
   by: "reference" | "phone";
   /** This row reverses a decided sale (only applied when corrections are allowed). */
   correction: boolean;
+  /** Money already recorded for the agent that this row takes away. */
+  removes: number;
 };
 export type HeldRow = PlanRow & { reason: string };
 export type UnmatchedRow = { row: number; reference: string; phoneLast4: string; status: string; reason: string };
@@ -113,7 +115,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
   const held: (Internal & { reason: string })[] = [];
   const unmatched: UnmatchedRow[] = [];
   const unknown = new Map<string, UnknownStatus>();
-  const seen = new Map<string, { to: SaleStatus; base: { row: number; reference: string; phoneLast4: string; status: string }; conflict: boolean }>();
+  const seen = new Map<string, { to: SaleStatus; base: { row: number; reference: string; phoneLast4: string; status: string }; conflict: boolean; payout: number | null }>();
   let unchanged = 0;
 
   for (const [i, r] of rows.entries()) {
@@ -179,9 +181,14 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       unmatched.push({ ...base, reason: !r.reference && !ph ? "No reference or valid mobile number" : "No matching sale in the CRM" });
       continue;
     }
+    // A payout cell we cannot read is never replaced by a guess (a negative figure is a recovery, not income).
+    if (to === "APPROVED" && r.payout.trim() && parseAmount(r.payout) == null) {
+      unmatched.push({ ...base, reason: `Payout "${r.payout.slice(0, 24)}" could not be read as an amount. Nothing was changed; update this sale in Sales.` });
+      continue;
+    }
     const earlier = seen.get(sale.id);
     if (earlier) {
-      if (earlier.to === to) {
+      if (earlier.to === to && earlier.payout === (parseAmount(r.payout) ?? null)) {
         unmatched.push({ ...base, reason: "Duplicate row (this sale already appears earlier in the file)" });
       } else {
         // Two rows disagree about the same sale: applying either one would be a guess.
@@ -189,13 +196,13 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
           const at = list.findIndex((u) => u.saleId === sale.id);
           if (at >= 0) list.splice(at, 1);
         }
-        if (!earlier.conflict) unmatched.push({ ...earlier.base, reason: `Conflicts with row ${rowNo} (same sale, different status). Nothing was changed; update this sale in Sales.` });
+        if (!earlier.conflict) unmatched.push({ ...earlier.base, reason: `Conflicts with row ${rowNo} (same sale, different status or payout). Nothing was changed; update this sale in Sales.` });
         earlier.conflict = true;
-        unmatched.push({ ...base, reason: `Conflicts with row ${earlier.base.row} (same sale, different status). Nothing was changed; update this sale in Sales.` });
+        unmatched.push({ ...base, reason: `Conflicts with row ${earlier.base.row} (same sale, different status or payout). Nothing was changed; update this sale in Sales.` });
       }
       continue;
     }
-    const mark = { to, base, conflict: false };
+    const mark = { to, base, conflict: false, payout: parseAmount(r.payout) ?? null };
     seen.set(sale.id, mark);
 
     // ---- what would change ------------------------------------------------
@@ -226,6 +233,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       earningFrom: to !== "APPROVED" ? null : explicit != null ? "report" : from === "APPROVED" && sale.earning > 0 ? "kept" : "card",
       by,
       correction,
+      removes: from === "APPROVED" ? Math.max(0, sale.agentPayout - next.agentPayout) : 0,
       sale,
       date,
       explicit,

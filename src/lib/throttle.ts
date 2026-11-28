@@ -31,3 +31,32 @@ export async function throttleClear(key: string): Promise<void> {
 export async function throttleCleanup(): Promise<void> {
   await db.throttle.deleteMany({ where: { resetAt: { lt: new Date() } } });
 }
+
+/**
+ * Atomic "count this failure" (one statement, safe under concurrent requests).
+ * Returns the count inside the current window after this hit.
+ */
+export async function throttleHit(key: string, windowMs: number): Promise<number> {
+  const resetAt = new Date(Date.now() + windowMs);
+  const rows = await db.$queryRaw<{ count: number }[]>`
+    INSERT INTO "Throttle" ("key", "count", "resetAt") VALUES (${key}, 1, ${resetAt})
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE WHEN "Throttle"."resetAt" <= NOW() THEN 1 ELSE "Throttle"."count" + 1 END,
+      "resetAt" = CASE WHEN "Throttle"."resetAt" <= NOW() THEN ${resetAt} ELSE "Throttle"."resetAt" END
+    RETURNING "count"`;
+  return Number(rows[0]?.count ?? 1);
+}
+
+/**
+ * One attempt per `ms` for a key: returns true when this request got the slot.
+ * Used to cap guessing speed on an account when the caller's IP cannot be trusted.
+ */
+export async function throttleSlot(key: string, ms: number): Promise<boolean> {
+  const until = new Date(Date.now() + ms);
+  const rows = await db.$queryRaw<{ key: string }[]>`
+    INSERT INTO "Throttle" ("key", "count", "resetAt") VALUES (${key}, 1, ${until})
+    ON CONFLICT ("key") DO UPDATE SET "resetAt" = ${until}
+    WHERE "Throttle"."resetAt" <= NOW()
+    RETURNING "key"`;
+  return rows.length > 0;
+}

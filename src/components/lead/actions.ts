@@ -8,7 +8,7 @@ import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { canAssignTo } from "@/app/(app)/leads/_list/queries";
 import { contactBlock, rescoreLead, setSuppressed } from "@/lib/leads";
-import { CALL_OUTCOMES, EMPLOYMENT, MANUAL_LEAD_STATUSES, type LeadStatus } from "@/lib/constants";
+import { CALL_OUTCOMES, CLOSED_LEAD_STATUSES, EMPLOYMENT, MANUAL_LEAD_STATUSES, type LeadStatus } from "@/lib/constants";
 import { aiEnabled, aiSummarizeNote, aiLeadInsight, aiCardPitch, aiWhatsApp, type CardPitch } from "@/lib/ai";
 import { redact } from "@/lib/redact";
 import { clampScore, clearsDueFollowUp, DUPLICATE_CALL_WINDOW_MS, followUpProblem, manualStatusProblem, scoreLabelFor, autoRetryAt } from "@/lib/lead-rules";
@@ -119,7 +119,7 @@ async function doLogCall(user: CurrentUser, raw: LogCallInput) {
     if (followUp) ops.push(db.activity.create({ data: { leadId: lead.id, userId: user.id, type: "FOLLOWUP", note: followUp.toISOString() } }));
   } else if (clearsDueFollowUp(input.outcome, lead.nextFollowUpAt, now)) {
     data.nextFollowUpAt = null; // spoke to the customer: the due follow-up is done
-  } else if (!lead.nextFollowUpAt || lead.nextFollowUpAt.getTime() <= now.getTime()) {
+  } else if (!lead.dnc && !(CLOSED_LEAD_STATUSES as string[]).includes(status ?? lead.status) && (!lead.nextFollowUpAt || lead.nextFollowUpAt.getTime() <= now.getTime())) {
     // Not answered and no time chosen: come back later automatically instead of looping at the top of the queue.
     const retry = autoRetryAt(input.outcome, lead.callAttempts + 1, now);
     if (retry) data.nextFollowUpAt = retry;

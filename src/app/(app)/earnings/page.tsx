@@ -73,7 +73,7 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
   const gross = totals._sum.earning ?? 0;
   const earned = subject.role === "ADMIN" ? 0 : (totals._sum.agentPayout ?? 0);
   const paid = payouts.filter((p) => !p.voidedAt).reduce((n, p) => n + p.amount, 0);
-  const { due, overpaid } = payoutBalance(earned, paid);
+  const { due, overpaid } = payoutBalance(earned + carried, paid);
   const appliedCount = appliedByProduct.reduce((n, g) => n + g._count, 0);
   const pipeline = Math.round(appliedByProduct.reduce((n, g) => n + g._count * (pm.get(g.productId)?.commission ?? 0), 0) * (sharePct / 100) * 0.6);
   const cards = byProduct
@@ -106,7 +106,7 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
           <TriangleAlert className={`mt-0.5 h-4 w-4 shrink-0 ${carried > 0 ? "text-warning" : "text-danger"}`} aria-hidden />
           <span>
             <span className="font-medium">{carried > 0 ? `${formatINR(carried)} is still unpaid from earlier months.` : `${formatINR(-carried)} was overpaid in earlier months.`}</span>{" "}
-            {carried > 0 ? "Open those months to see and settle it." : "It should be adjusted against this month's payout."}
+            {carried > 0 ? "It is included in the amount due below." : "It has been deducted from the amount due below."}
           </span>
         </p>
       )}
@@ -233,7 +233,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
           : <Badge tone="success">Clear</Badge>}
         {!!r.carried && (
           <span className={`text-xs ${r.carried > 0 ? "text-warning" : "text-danger"}`}>
-            {r.carried > 0 ? `+ ${formatINR(r.carried)} unpaid from earlier months` : `${formatINR(-r.carried)} overpaid in earlier months`}
+            {r.carried > 0 ? `includes ${formatINR(r.carried)} from earlier months` : `after ${formatINR(-r.carried)} overpaid earlier`}
           </span>
         )}
       </span>

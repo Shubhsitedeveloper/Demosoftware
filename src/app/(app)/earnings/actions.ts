@@ -1,5 +1,7 @@
 "use server";
 
+import { carriedBalances } from "@/lib/earnings";
+
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -36,8 +38,9 @@ export async function markPaid(input: z.infer<typeof schema>) {
     try {
       const p = await db.$transaction(
         async (tx) => {
-          const [share, paid] = await Promise.all([shareInMonth(agent.id, data.month, tx), paidInMonth(agent.id, data.month, tx)]);
-          const due = share - paid;
+          const [share, paid, carry] = await Promise.all([shareInMonth(agent.id, data.month, tx), paidInMonth(agent.id, data.month, tx), carriedBalances(data.month, [agent.id])]);
+          // Net of earlier months: unpaid amounts are added, earlier overpayments are deducted.
+          const due = share + (carry.get(agent.id) ?? 0) - paid;
           if (data.amount > due && !data.allowOverpay) {
             throw new Error(
               due > 0

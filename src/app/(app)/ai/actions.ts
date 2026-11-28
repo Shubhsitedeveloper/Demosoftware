@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { namesMentioned } from "@/lib/ai-names";
 import { actionUser } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { aiAskData, aiCallScript, aiCoach, aiEnabled, aiObjection, type CoachSchema, type ObjectionSchema, type ScriptSchema } from "@/lib/ai";
@@ -42,7 +43,7 @@ export async function objectionAction(input: { objection: string; productId?: st
     if (!aiEnabled()) return { result: fallback(), ai: false, reason: "off" };
     await aiGuard(user);
     try {
-      const r = await aiObjection(v.objection, cardContext(card), v.language);
+      const r = await aiObjection(v.objection, cardContext(card), v.language, await namesMentioned(v.objection));
       return { result: { reply: fillSpoken(r.reply, user.name, v.language), tips: r.tips }, ai: true };
     } catch (e) {
       console.error("aiObjection", e instanceof Error ? e.message : e);
@@ -109,8 +110,9 @@ export async function askDataAction(input: { question: string }) {
       cards: stats.cards,
       sources: stats.sources,
     };
-    const question = redact(v.question);
-    await audit(user.id, "ai.ask_data", undefined, undefined, { q: question.slice(0, 120) });
+    // Any customer name typed into the question is removed before it leaves the server. The question itself is not logged.
+    const question = redact(v.question, await namesMentioned(v.question));
+    await audit(user.id, "ai.ask_data", undefined, undefined, { length: question.length });
     try {
       return { answer: await aiAskData(question, data, user.role), ai: true, stats };
     } catch (e) {

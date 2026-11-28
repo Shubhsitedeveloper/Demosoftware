@@ -6,7 +6,7 @@ import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { clientInfo } from "./request";
-import { throttleCheck, throttleClear, throttleFail, throttleCleanup } from "./throttle";
+import { throttleCheck, throttleClear, throttleFail, throttleCleanup, throttleHit, throttleSlot } from "./throttle";
 import type { Role } from "./constants";
 
 export const SESSION_COOKIE = "gcrm_session";
@@ -128,16 +128,20 @@ export async function verifyLogin(emailRaw: string, password: string): Promise<{
     // Same wording whether or not the account exists.
     return { error: `Too many wrong attempts. Try again in ${mins} ${mins === 1 ? "minute" : "minutes"}.` };
   }
-  // Account under attack from many places: every attempt waits, but the right password still works.
-  if (!b.ok) await new Promise((r) => setTimeout(r, SLOW_MS));
+  // Account under attack: from here only one guess every few seconds is checked at all, however many
+  // requests arrive at once. The real owner is never locked out, at worst asked to try again.
+  if (!b.ok) {
+    if (!(await throttleSlot(`loginslot:${email}`, SLOW_MS))) return { error: "Too many sign-in attempts for this account right now. Wait a few seconds and try again." };
+    await new Promise((r) => setTimeout(r, 1000));
+  }
   const user = await db.user.findUnique({ where: { email } });
   // Always run bcrypt so timing does not reveal whether the account exists.
   const hash = user?.passwordHash ?? "$2b$12$C6UzMDM.H6dfI/f/IKcEeO5Yv1YxhQbZb4GJcWnVZQH0R1P0Qx3zS";
   const ok = await bcrypt.compare(password, hash).catch(() => false);
   if (!user || !ok || !user.active) {
     await Promise.all([
-      throttleFail(kEmail, WINDOW_MS),
-      ...(knownIp ? [throttleFail(kDevice, WINDOW_MS), throttleFail(kIp, WINDOW_MS)] : []),
+      throttleHit(kEmail, WINDOW_MS),
+      ...(knownIp ? [throttleHit(kDevice, WINDOW_MS), throttleHit(kIp, WINDOW_MS)] : []),
     ]);
     return { error: GENERIC };
   }

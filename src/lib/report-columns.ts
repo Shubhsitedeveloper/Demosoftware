@@ -20,8 +20,9 @@ export function headerWords(h: string): string {
 const RULES: [ReportField, RegExp[]][] = [
   ["status", [/\bstatus\b/, /\bstage\b/, /\bresult\b/, /\bdisposition\b/]],
   ["phone", [/\b(mobile|phone|msisdn)\b/, /\bcontact (no|number)\b/, /\bcustomer (no|number)\b/]],
-  ["payout", [/\b(payout|earning|earnings|commission|incentive)\b/, /\bamount\b/]],
-  ["date", [/\bdate\b/, /\b(updated|created|approved|decided) (at|on)\b/]],
+  // a "Payout Date" column is a date, not an amount
+  ["payout", [/^(?!.*\bdate\b).*\b(payout|earning|earnings|commission|incentive)\b/, /^(?!.*\bdate\b).*\bamount\b/]],
+  ["date", [/\b(approved|approval|decision|decided|disbursed|issued|payout|status)( updated?)? (date|at|on)\b/, /\b(updated|modified|last update)( date| at| on)?\b/, /\bdate\b/, /\b(created) (at|on)\b/]],
   ["reference", [/\b(reference|ref)\b/, /\b(application|app|lead|order|txn|transaction|tracking|gromo) (id|no|number|code)\b/, /^id$/]],
   ["product", [/\b(product|card|offer|scheme)\b/]],
 ];

@@ -9,7 +9,10 @@ describe("negated and conditional statuses are never guessed", () => {
     for (const s of ["Not Approved", "Not Eligible", "Unsuccessful", "Disapproved", "Rejected by bank", "Declined"]) expect(parseGromoStatus(s)).toBe("REJECTED");
   });
   it("keeps clear approvals", () => {
-    for (const s of ["Approved", "Card Issued", "Successful", "Payout Done", "Disbursed"]) expect(parseGromoStatus(s)).toBe("APPROVED");
+    for (const s of ["Approved", "Card Issued", "Payout Done", "Disbursed"]) expect(parseGromoStatus(s)).toBe("APPROVED");
+  });
+  it("does not treat a finished form as an approval", () => {
+    for (const s of ["Application Completed", "Successful", "Success", "Completed"]) expect(parseGromoStatus(s)).toBeNull();
   });
   it("keeps in-progress", () => {
     for (const s of ["KYC Incomplete", "Pending", "Under Review", "Application Submitted"]) expect(parseGromoStatus(s)).toBe("APPLIED");
@@ -50,4 +53,14 @@ describe("normRef", () => {
     expect(normRef(" b2 ref 008 ")).toBe("B2REF008");
     expect(normRef(null)).toBe("");
   });
+});
+
+import { detectReportColumns } from "../report-columns";
+describe("date column", () => {
+  it("prefers the approval date over the created date", () => {
+    const m = detectReportColumns(["Lead ID", "Created Date", "Status", "Approved Date", "Payout Date", "Payout"]);
+    expect(m.date).toBe("Approved Date");
+    expect(m.payout).toBe("Payout");
+  });
+  it("falls back to any date", () => expect(detectReportColumns(["Ref", "Status", "Created Date"]).date).toBe("Created Date"));
 });

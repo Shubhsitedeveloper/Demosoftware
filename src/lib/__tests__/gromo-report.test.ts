@@ -8,8 +8,6 @@ describe("parseGromoStatus", () => {
     ["APPROVED", "APPROVED"],
     ["Card Issued", "APPROVED"],
     ["Card Approved", "APPROVED"],
-    ["Success", "APPROVED"],
-    ["Successful", "APPROVED"],
     ["Disbursed", "APPROVED"],
     ["Card Dispatched", "APPROVED"],
     ["Payout Done", "APPROVED"],

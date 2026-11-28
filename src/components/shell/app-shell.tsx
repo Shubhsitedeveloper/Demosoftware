@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Menu, X, LogOut, Search, Moon, Sun, CreditCard, LayoutGrid, Circle, LayoutDashboard, PhoneCall, Users, AlarmClock,
   BadgeIndianRupee, Wallet, Trophy, Sparkles, UserCog, ShieldCheck, Settings, type LucideIcon,
@@ -50,6 +50,13 @@ function ThemeToggle() {
 export function AppShell({ user, agency, children, followupsDue: initialDue }: Props) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    // Return keyboard focus to the button that opened the menu.
+    if (wasOpen.current && !open) opener.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
   const [searching, setSearching] = useState(false);
   // Kept live by the reminder, so the menu badge is right without a page reload.
   const [followupsDue, setFollowupsDue] = useState(initialDue);
@@ -151,7 +158,7 @@ export function AppShell({ user, agency, children, followupsDue: initialDue }: P
               <button type="button" onClick={() => setSearching(true)} className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Search leads">
                 <Search className="h-5 w-5" aria-hidden />
               </button>
-              <button type="button" onClick={() => setOpen(true)} className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Open menu">
+              <button type="button" onClick={(e) => { opener.current = e.currentTarget; setOpen(true); }} className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Open menu">
                 <Menu className="h-5 w-5" aria-hidden />
               </button>
             </div>
@@ -208,7 +215,7 @@ export function AppShell({ user, agency, children, followupsDue: initialDue }: P
             </li>
           ))}
           <li>
-            <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" className="flex h-16 w-full cursor-pointer flex-col items-center justify-center gap-1 text-[11px] text-fg-muted">
+            <button type="button" onClick={(e) => { opener.current = e.currentTarget; setOpen(true); }} aria-haspopup="dialog" className="flex h-16 w-full cursor-pointer flex-col items-center justify-center gap-1 text-[11px] text-fg-muted">
               <LayoutGrid className="h-5 w-5" aria-hidden />
               More
             </button>

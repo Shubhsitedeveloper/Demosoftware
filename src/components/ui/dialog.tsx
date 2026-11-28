@@ -78,7 +78,7 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, description, co
       className="sm:max-w-md"
       footer={
         <>
-          <Button variant="outline" onClick={onClose} disabled={loading}>Cancel</Button>
+          <Button variant="outline" onClick={onClose} disabled={loading} {...(danger ? { "data-autofocus": true } : {})}>Cancel</Button>
           <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} loading={loading}>{confirmLabel}</Button>
         </>
       }

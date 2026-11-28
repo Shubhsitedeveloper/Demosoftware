@@ -140,7 +140,7 @@ export type PayoutRow = {
   margin: number;
   paid: number;
   due: number;
-  /** Paid more than earned (usually because an approved sale was reversed after payment). */
+  /** `due` and `overpaid` are net of `carried`. Overpaid = paid more than earned (usually a sale reversed after payment). */
   overpaid: number;
   /** Balance left from all earlier months: positive = still unpaid, negative = overpaid then. */
   carried: number;
@@ -199,7 +199,8 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
         share,
         margin: gross - share,
         paid: p,
-        ...payoutBalance(share, p),
+        // One net balance per agent: this month plus whatever was left unpaid (or overpaid) before it.
+        ...payoutBalance(share + (direct ? 0 : (carry.get(u.id) ?? 0)), p),
         carried: direct ? 0 : (carry.get(u.id) ?? 0),
       };
     })
