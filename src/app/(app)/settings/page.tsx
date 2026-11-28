@@ -54,7 +54,7 @@ export default async function SettingsPage() {
         {(isAdmin || twoStep.enabled) && (
           <div className="min-w-0 lg:col-span-2">
             <Section id="two-step" icon={Smartphone} title="Two-step sign-in" description="Ask for a code from an authenticator app after your password">
-              <TwoStepCard enabled={twoStep.enabled} enabledAt={twoStep.enabledAt?.toISOString() ?? null} recoveryCodesLeft={twoStep.recoveryCodesLeft} />
+              <TwoStepCard enabled={twoStep.enabled} enabledAt={twoStep.enabledAt?.toISOString() ?? null} recoveryCodesLeft={twoStep.recoveryCodesLeft} dueAt={user.twoStepDueAt?.toISOString() ?? null} required={isAdmin} />
             </Section>
           </div>
         )}
@@ -96,10 +96,10 @@ export default async function SettingsPage() {
               </Section>
             </div>
             <Section icon={Database} title="Data retention" description="Permanently delete old Not Interested and Rejected leads">
-              <PurgeForm />
+              <PurgeForm twoStep={twoStep.enabled} />
             </Section>
             <Section icon={UserX} title="Erase one customer" description="For a customer who asks for their data to be deleted">
-              <EraseCustomer />
+              <EraseCustomer twoStep={twoStep.enabled} />
             </Section>
           </>
         )}

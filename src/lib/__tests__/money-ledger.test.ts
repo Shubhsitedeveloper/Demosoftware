@@ -12,6 +12,24 @@ describe("one net ledger (carry included)", () => {
   });
 });
 
+describe("a past month counts payments recorded in later months", () => {
+  // Megha: earned 1,120 in Oct and 1,820 in Nov; 2,520 was paid for Nov. Net she is owed 420.
+  const oct = { carried: 0, share: 1120, paid: 0, paidLater: 2520, laterShare: 1820 };
+  const nov = { carried: 1120, share: 1820, paid: 2520 };
+  it("October shows nothing due (the November payment covered it) and is not overpaid", () => {
+    expect(ledgerBalance(oct)).toMatchObject({ balance: -1400, due: 0, overpaid: 0 });
+  });
+  it("November shows the 420 still owed", () => {
+    expect(ledgerBalance(nov)).toMatchObject({ balance: 420, due: 420, overpaid: 0 });
+  });
+  it("a past month shows an overpayment only when the agent is overpaid across all months", () => {
+    expect(ledgerBalance({ ...oct, paidLater: 3200 })).toMatchObject({ due: 0, overpaid: 260 });
+  });
+  it("what is due for a past month is never more than the all-time balance", () => {
+    expect(ledgerBalance({ carried: 0, share: 1000, paid: 0, paidLater: 0, laterShare: 500 })).toMatchObject({ balance: 1000, due: 1000 });
+  });
+});
+
 describe("addedOverpayment: only what this change adds", () => {
   it("does not count money already overpaid before the change", () => {
     // Megha: already ₹700 overpaid, a ₹910 reversal adds ₹910 (not ₹1,610).

@@ -69,6 +69,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     overdue: !!l.nextFollowUpAt && l.nextFollowUpAt.getTime() < now && !(CLOSED_LEAD_STATUSES as string[]).includes(l.status),
   }));
 
+  const filtered = !!(sp.q || sp.status || sp.score || sp.agent || sp.source);
   const pages = Math.max(1, Math.ceil(total / PER_PAGE));
   const qs = (p: number) => {
     const n = new URLSearchParams();
@@ -106,8 +107,17 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           <EmptyState
             icon={Users}
             title="No leads found"
-            description={sp.q || sp.status || sp.score || sp.agent || sp.source ? "Try changing the filters." : "Add your first lead or import from Excel/CSV."}
-            action={<Link href="/leads/import" className={buttonClass("primary", "md")}><Upload className="h-4 w-4" aria-hidden /> Import leads</Link>}
+            description={filtered ? "No lead matches this search or these filters." : "Add your first lead, or import a list from Excel (saved as CSV)."}
+            action={
+              filtered ? (
+                <Link href="/leads" className={buttonClass("outline", "md")}>Clear search and filters</Link>
+              ) : (
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Link href="/leads/import" className={buttonClass("primary", "md")}><Upload className="h-4 w-4" aria-hidden /> Import leads</Link>
+                  <Link href="/leads/new" className={buttonClass("outline", "md")}><Plus className="h-4 w-4" aria-hidden /> Add one lead</Link>
+                </div>
+              )
+            }
           />
         </div>
       ) : (

@@ -140,20 +140,31 @@ export function planSaleChange(
 /**
  * One agent's money, net across months (the single ledger used by the payout
  * sheet, the earnings tile, the Pay dialog, the payment guard and every clawback
- * check): what was left from earlier months (+ unpaid, − overpaid), what was
- * earned in the period, and what was paid for it.
+ * check), always as of now:
+ * - `carried`: earned before the period minus paid for months before it (+ unpaid, − overpaid);
+ * - `share` / `paid`: earned in the period and paid for it;
+ * - `paidLater`: paid for LATER months. It is money the agent already has, so it lowers
+ *   what is due for this month: a past month never asks to pay again what a later
+ *   payment covered;
+ * - `laterShare`: earned in later months (only used to tell "overpaid" from "paid ahead").
  */
-export type LedgerEntry = { carried: number; share: number; paid: number };
-export type LedgerBalance = LedgerEntry & {
-  /** carried + share − paid: positive = still owed to the agent, negative = overpaid. */
+export type LedgerEntry = { carried: number; share: number; paid: number; paidLater?: number; laterShare?: number };
+export type LedgerBalance = Required<LedgerEntry> & {
+  /** What may still be paid for work up to the end of the period: positive = owed to the agent, negative = paid ahead or overpaid. */
   balance: number;
   due: number;
+  /** Paid more than earned in ALL months so far (to be recovered). Paying ahead for later work is not overpaid. */
   overpaid: number;
 };
 
 export function ledgerBalance(e: LedgerEntry): LedgerBalance {
-  const balance = e.carried + e.share - e.paid;
-  return { ...e, balance, ...payoutBalance(e.carried + e.share, e.paid) };
+  const paidLater = e.paidLater ?? 0;
+  const laterShare = e.laterShare ?? 0;
+  const through = e.carried + e.share - e.paid - paidLater;
+  const allTime = through + laterShare;
+  // capped by the all-time balance (never pay out more than the agent is owed overall)
+  const balance = Math.min(through, allTime);
+  return { carried: e.carried, share: e.share, paid: e.paid, paidLater, laterShare, balance, due: Math.max(0, balance), overpaid: Math.max(0, -allTime) };
 }
 
 /**
@@ -167,27 +178,32 @@ export function addedOverpayment(balance: number, delta: number): number {
   return Math.max(0, -(balance + delta)) - Math.max(0, -balance);
 }
 
+/** What a sale remembers about its recorded approval so that a re-approval restores it. */
+export type ApprovalMemory = { previousEarning: number | null; previousDecidedAt: Date | null };
+
 /**
- * Previous approval of a sale, read from its audit entries (newest first):
- * the last payout it had, and the EARLIEST date it was approved.
+ * The memory after a change: the GroMo payout it had whenever that payout is
+ * lowered or removed (the newest one), and the EARLIEST date it was approved
+ * before a reversal or lowering.
  */
-export function lastApprovalFromMeta(metas: (string | null)[]): { earning: number | null; decidedAt: Date | null } {
-  let earning: number | null = null;
-  let decidedAt: Date | null = null;
-  for (const raw of metas) {
-    let m: { previousEarning?: unknown; previousDecidedAt?: unknown };
-    try {
-      m = JSON.parse(raw ?? "{}");
-    } catch {
-      continue; // ignore unreadable meta
-    }
-    if (earning == null && typeof m.previousEarning === "number" && m.previousEarning > 0) earning = m.previousEarning;
-    if (typeof m.previousDecidedAt === "string") {
-      const d = new Date(m.previousDecidedAt);
-      if (!Number.isNaN(d.getTime()) && (!decidedAt || d < decidedAt)) decidedAt = d;
-    }
-  }
-  return { earning, decidedAt };
+export function rememberApproval(
+  current: { status: string; earning: number; decidedAt: Date | null } & ApprovalMemory,
+  change: Pick<SaleChange, "next" | "reversing" | "lowering">,
+): ApprovalMemory {
+  const previousEarning = current.earning > 0 && change.next.earning !== current.earning ? current.earning : current.previousEarning;
+  const keepDate = current.status === "APPROVED" && current.decidedAt && (change.reversing || change.lowering);
+  const previousDecidedAt =
+    keepDate && current.decidedAt && (!current.previousDecidedAt || current.decidedAt < current.previousDecidedAt) ? current.decidedAt : current.previousDecidedAt;
+  return { previousEarning, previousDecidedAt };
+}
+
+/**
+ * Share moves that correct money already recorded (an approval reversed, lowered or
+ * raised, or a sale approved again after a reversal). These go to SaleMoneyMove and
+ * the payout sheet's "reversed" column. A first approval is not a correction.
+ */
+export function correctionMoves(current: { status: string }, change: Pick<SaleChange, "moves" | "restoring">): ShareMove[] {
+  return current.status === "APPROVED" || change.restoring ? change.moves : [];
 }
 
 /** Share % used for a sale's owner. Admin-owned sales are direct agency sales: the agency keeps 100%. */
@@ -218,28 +234,4 @@ export function appliedSharePercent(earning: number, agentPayout: number): numbe
  */
 export function clawbackAmount(monthShare: number, monthPaid: number, saleShare: number): number {
   return Math.max(0, monthPaid - (monthShare - saleShare));
-}
-
-/**
- * Agent share taken back from sales approved in `month` (reversed or lowered
- * afterwards), per agent, net of re-approvals back into that month. Reads the
- * `agentId` + `shareMoves` that sale changes write to the audit log.
- */
-export function reversedShareFromMeta(metas: (string | null)[], month: string): Map<string, number> {
-  const net = new Map<string, number>();
-  for (const raw of metas) {
-    let m: { agentId?: unknown; shareMoves?: unknown };
-    try {
-      m = JSON.parse(raw ?? "{}");
-    } catch {
-      continue;
-    }
-    if (typeof m.agentId !== "string" || !Array.isArray(m.shareMoves)) continue;
-    for (const mv of m.shareMoves as { month?: unknown; delta?: unknown }[]) {
-      if (mv?.month === month && typeof mv.delta === "number") net.set(m.agentId, (net.get(m.agentId) ?? 0) + mv.delta);
-    }
-  }
-  const out = new Map<string, number>();
-  for (const [id, d] of net) if (d < 0) out.set(id, -d);
-  return out;
 }

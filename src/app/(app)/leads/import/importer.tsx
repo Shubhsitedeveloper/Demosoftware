@@ -167,7 +167,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
           )}
         >
           <span className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-primary-soft text-primary"><Upload className="h-6 w-6" aria-hidden /></span>
-          <span className="font-medium">Drop a CSV file here or click to browse</span>
+          <span className="font-medium">Tap to choose a CSV file (or drop it here)</span>
           <span className="mt-1 text-sm text-fg-muted">Max {formatNum(MAX_ROWS)} rows · 5 MB. From Excel: File → Save As → CSV</span>
           <input ref={inputRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) load(f); }} />
         </label>

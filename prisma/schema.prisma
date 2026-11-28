@@ -35,6 +35,10 @@ model User {
   totpEnabledAt      DateTime?
   totpLastStep       Int?      // last accepted 30-second step, so a code works only once
   recoveryCodes      String[]  @default([])
+  // Admins must turn on two-step sign-in by this time (a grace period after becoming admin). Null: 7 days after createdAt.
+  twoStepDueAt       DateTime?
+  // Security alerts (admin added, two-step changed...) newer than this are shown to this admin.
+  alertsSeenAt       DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -46,6 +50,7 @@ model User {
   links         ProductLink[]
   targets       Target[]
   payouts       Payout[]
+  saleMoneyMoves  SaleMoneyMove[]
   auditLogs     AuditLog[]
 }
 
@@ -59,6 +64,8 @@ model Session {
   userAgent String?
   createdAt DateTime @default(now())
   lastSeenAt DateTime @default(now())
+  // Last time this session confirmed its password (sign-in or "Confirm it's you"): gates export, purge and erase.
+  reauthAt   DateTime?
 
   @@index([userId])
   @@index([expiresAt])
@@ -186,11 +193,19 @@ model Sale {
   earning     Int       @default(0) // GroMo payout received (agency)
   agentPayout Int       @default(0) // computed share for agent
   reference   String?   // GroMo application / lead id
+  // `reference` in one spelling (upper case, no spaces). Set by a database trigger on every write of
+  // `reference` (never by the app), so one GroMo reference can belong to one sale only, whoever writes it.
+  referenceKey      String?         @unique
+  // Remembered when a recorded approval is lowered or reversed, so a re-approval restores the real
+  // GroMo payout and goes back to the month it was first counted in.
+  previousEarning   Int?
+  previousDecidedAt DateTime? // earliest approval date before a reversal
   source      String    @default("MANUAL") // MANUAL | REPORT
   sentAt      DateTime  @default(now())
   appliedAt   DateTime?
   decidedAt   DateTime?
   updatedAt   DateTime  @updatedAt
+  moneyMoves        SaleMoneyMove[]
 
   @@unique([leadId, productId])
   @@index([userId, status])
@@ -199,6 +214,23 @@ model Sale {
   @@index([status, decidedAt])
   @@index([reference])
   @@index([productId])
+}
+
+/// Agent share moved between months by a correction of recorded money: an approval reversed, its payout
+/// lowered or raised, or a sale approved again after a reversal. Written in the same transaction as the
+/// sale change; the payout sheet reads "reversed" from here (never from the audit log).
+model SaleMoneyMove {
+  id        String   @id @default(cuid())
+  saleId    String
+  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  userId    String // the agent whose share moved (the sale's owner at the time)
+  user      User     @relation(fields: [userId], references: [id])
+  month     String // YYYY-MM the share is counted in
+  delta     Int // + share added to that month, - share taken back
+  createdAt DateTime @default(now())
+
+  @@index([month, userId])
+  @@index([saleId])
 }
 
 model Target {

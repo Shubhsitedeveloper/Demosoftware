@@ -9,13 +9,16 @@ import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
 import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
 import {
-  addToTotals, emptyTotals, isDecided, isDowngrade, maskedPhoneHint, normRef, parseAmount, parseReportDate, pickSaleFor, productScore, resolveStatus,
+  addToTotals, bestProduct, emptyTotals, isDecided, isDowngrade, maskedPhoneHint, normRef, parseAmount, parseReportDate, pickSaleFor, productScore, resolveStatus,
   type Totals,
 } from "@/lib/gromo-report";
 import { formatINR } from "@/lib/format";
 import { statusKey } from "@/lib/report-columns";
-import { addedOverpayment, istMonthKey, planSaleChange, shareFor, type SaleChange, type SaleMoney } from "@/lib/sales-core";
-import { lastApprovals, salesByReference, syncLeadStatus } from "@/lib/sales";
+import { Prisma } from "@prisma/client";
+import {
+  addedOverpayment, correctionMoves, istMonthKey, planSaleChange, rememberApproval, shareFor, type ApprovalMemory, type SaleChange, type SaleMoney,
+} from "@/lib/sales-core";
+import { isReferenceClash, salesByReference, syncLeadStatuses } from "@/lib/sales";
 import { ledgerBalances } from "@/lib/earnings";
 import { clientInfo } from "@/lib/request";
 import { optionsSchema, rowsSchema, type ReportOptions, type ReportRow } from "./schema";
@@ -125,8 +128,8 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     leads.length ? loadSales({ leadId: { in: leads.map((l) => l.id) } }) : Promise.resolve([] as SaleRow[]),
     hints.length ? loadSales({ reference: null, lead: { phoneLast4: { in: hints } } }) : Promise.resolve([] as SaleRow[]),
   ]);
-  // What a reversed sale had when it was last approved, so re-approving it works exactly like the Update dialog.
-  const previous = await lastApprovals([...new Set([...byRefSales, ...byPhoneSales, ...byHintSales].filter((s) => s.status !== "APPROVED").map((s) => s.id))]);
+  // The card "Create sale" would pick for a row (the same guess as the dialog), to tell whether creating it can succeed.
+  const products = rows.some((r) => r.product) ? await db.product.findMany({ where: { active: true }, select: { id: true, name: true, bank: true } }) : [];
 
   const refMap = new Map<string, SaleRow[]>();
   for (const s of byRefSales) {
@@ -220,13 +223,19 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       const readable = !(to === "APPROVED" && r.payout.trim() && parseAmount(r.payout) == null);
       // A masked mobile alone is matched later by its last 4 digits plus the card name, so it needs a card name.
       const findable = !!r.reference || !!ph || (!!hint && !!r.product);
+      // One sale per customer and card: a customer who already has this card under another reference
+      // (usually an earlier application that was rejected) cannot get a second sale for it.
+      const card = ph && r.product ? bestProduct(r.product, products) : null;
+      const taken = card ? (leadSales.get(ph!.hash) ?? []).find((s) => s.productId === card.id) : undefined;
       unmatched.push({
         ...base,
         phoneLast4: base.phoneLast4 || hint || "",
         reason: !findable
           ? hint ? "Only the last 4 digits and no card name or reference, so this row could never be matched again" : "No reference or mobile number"
-          : readable ? "No matching sale in the CRM" : `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`,
-        creatable: findable && readable,
+          : !readable ? `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`
+          : taken ? `Customer already has a ${taken.product.bank} ${taken.product.name} sale${taken.reference ? ` under reference ${taken.reference}` : ""} (${SALE_STATUS_LABEL[taken.status as SaleStatus]}), usually an earlier application. One customer can have one sale per card, so no sale can be created. Check that sale in Sales.`
+          : "No matching sale in the CRM",
+        creatable: findable && readable && !taken,
       });
       continue;
     }
@@ -266,13 +275,13 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     const reportDate = parseReportDate(r.date);
     const floor = sale.appliedAt && sale.appliedAt > sale.sentAt ? sale.appliedAt : sale.sentAt;
     const date = reportDate && reportDate < floor ? floor : reportDate;
-    const prev = previous.get(sale.id);
+    // What a reversed sale had when it was last approved, so re-approving it works exactly like the Update dialog.
     const change = planSaleChange(sale, to, {
       commission: sale.product.commission,
       sharePercent: shareFor(sale.user),
       earning: explicit,
-      lastEarning: explicit == null ? prev?.earning : null,
-      lastApprovedAt: prev?.decidedAt,
+      lastEarning: explicit == null ? sale.previousEarning : null,
+      lastApprovedAt: sale.previousDecidedAt,
       date,
     });
     const next = change.next;
@@ -294,7 +303,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
         to !== "APPROVED" ? null
         : explicit != null ? "report"
         : from === "APPROVED" && sale.earning > 0 ? "kept"
-        : (prev?.earning ?? 0) > 0 ? "restored"
+        : (sale.previousEarning ?? 0) > 0 ? "restored"
         : "card",
       countsIn: to === "APPROVED" && next.decidedAt ? istMonthKey(next.decidedAt) : null,
       by,
@@ -405,28 +414,24 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
     try {
       await db.$transaction(
         async (tx) => {
-          // A reference can belong to one sale only (any spelling), checked inside the transaction.
+          // A reference can belong to one sale only (any spelling), checked inside the transaction
+          // (and enforced by the unique referenceKey index if another write races this one).
           const newRefs = p.updates.flatMap((u) => (u.setReference ? [u.setReference] : []));
           const taken = new Set((await salesByReference(newRefs, tx)).map((s) => s.ref));
-          for (const u of p.updates) {
-            const next = u.change.next;
+          const writes: SaleWrite[] = p.updates.map((u) => {
             const ref = u.setReference && !taken.has(u.setReference) ? u.setReference : null;
             if (ref) taken.add(ref);
-            // Only if the sale is still exactly what the preview was planned on.
-            const res = await tx.sale.updateMany({
-              where: { id: u.saleId, userId: u.sale.userId, status: u.sale.status, earning: u.sale.earning, agentPayout: u.sale.agentPayout, decidedAt: u.sale.decidedAt },
-              data: {
-                status: next.status,
-                earning: next.earning,
-                agentPayout: next.agentPayout,
-                appliedAt: next.appliedAt,
-                decidedAt: next.decidedAt,
-                source: "REPORT",
-                ...(ref ? { reference: ref } : {}),
-              },
-            });
-            if (res.count !== 1) throw new StaleSale();
+            return { u, ref, memory: rememberApproval(u.sale, u.change) };
+          });
+          // Set-based, a few statements for the whole file. Each sale only if it is still exactly what
+          // the preview was planned on; one stale sale and nothing is applied.
+          for (let i = 0; i < writes.length; i += UPDATE_CHUNK) {
+            const chunk = writes.slice(i, i + UPDATE_CHUNK);
+            if ((await updateSales(tx, chunk)) !== chunk.length) throw new StaleSale();
           }
+          // Corrections of recorded money, for the payout sheet's "reversed" column.
+          const moves = p.updates.flatMap((u) => correctionMoves(u.sale, u.change).map((m) => ({ saleId: u.saleId, userId: u.sale.userId, month: m.month, delta: m.delta })));
+          if (moves.length) await tx.saleMoneyMove.createMany({ data: moves });
           const statusChanges = p.updates.filter((u) => u.from !== u.to);
           if (statusChanges.length) {
             await tx.activity.createMany({
@@ -456,12 +461,12 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
                   ...(u.sale.earning > 0 ? { previousEarning: u.sale.earning } : {}),
                   ...(u.from === "APPROVED" && u.sale.decidedAt && (u.change.reversing || u.change.lowering) ? { previousDecidedAt: u.sale.decidedAt.toISOString() } : {}),
                   agentId: u.sale.userId,
-                  shareMoves: u.change.moves,
+                  shareMoves: correctionMoves(u.sale, u.change),
                 }),
               })),
             });
           }
-          for (const leadId of new Set(p.updates.map((u) => u.leadId))) await syncLeadStatus(leadId, tx);
+          await syncLeadStatuses(p.updates.map((u) => u.leadId), tx);
           // The summary is part of the same transaction: there is never an import without its record.
           await tx.auditLog.create({
             data: {
@@ -483,10 +488,10 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
             },
           });
         },
-        { timeout: 180_000, maxWait: 10_000 },
+        { timeout: 120_000, maxWait: 10_000 },
       );
     } catch (e) {
-      if (e instanceof StaleSale) throw new Error("Some sales were changed while the report was being applied, so nothing was changed. Preview the report again.");
+      if (e instanceof StaleSale || isReferenceClash(e)) throw new Error("Some sales were changed while the report was being applied, so nothing was changed. Preview the report again.");
       throw e;
     }
     const changed = p.updates.length;
@@ -497,3 +502,31 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
 }
 
 class StaleSale extends Error {}
+
+type SaleWrite = { u: Internal; ref: string | null; memory: ApprovalMemory };
+/** Rows per UPDATE statement (about 16 parameters each, well under PostgreSQL's 65,535). */
+const UPDATE_CHUNK = 1000;
+
+/** A timestamp parameter compared with / written to a TIMESTAMP(3) column, which holds UTC (as Prisma writes it). */
+const ts = (d: Date | null) => Prisma.sql`(${d ? d.toISOString() : null}::timestamptz AT TIME ZONE 'UTC')`;
+
+/**
+ * One UPDATE … FROM (VALUES …) for many sales, with the same guard as an optimistic lock: the
+ * owner, status, money and decision date the preview planned on. Returns how many rows changed.
+ */
+async function updateSales(tx: Prisma.TransactionClient, writes: SaleWrite[]): Promise<number> {
+  if (!writes.length) return 0;
+  const values = writes.map(({ u, ref, memory }) => {
+    const n = u.change.next;
+    return Prisma.sql`(${u.saleId}::text, ${u.sale.userId}::text, ${u.sale.status}::text, ${u.sale.earning}::int, ${u.sale.agentPayout}::int, ${ts(u.sale.decidedAt)},
+      ${n.status}::text, ${n.earning}::int, ${n.agentPayout}::int, ${ts(n.appliedAt)}, ${ts(n.decidedAt)}, ${ref}::text, ${memory.previousEarning}::int, ${ts(memory.previousDecidedAt)})`;
+  });
+  return tx.$executeRaw`
+    UPDATE "Sale" s SET
+      "status" = v.status, "earning" = v.earning, "agentPayout" = v.payout, "appliedAt" = v.applied, "decidedAt" = v.decided,
+      "reference" = COALESCE(v.ref, s."reference"), "previousEarning" = v.prev_earning, "previousDecidedAt" = v.prev_decided,
+      "source" = 'REPORT', "updatedAt" = (now() AT TIME ZONE 'UTC')
+    FROM (VALUES ${Prisma.join(values)}) AS v(id, owner, old_status, old_earning, old_payout, old_decided, status, earning, payout, applied, decided, ref, prev_earning, prev_decided)
+    WHERE s."id" = v.id AND s."userId" = v.owner AND s."status" = v.old_status AND s."earning" = v.old_earning AND s."agentPayout" = v.old_payout
+      AND s."decidedAt" IS NOT DISTINCT FROM v.old_decided AND (v.ref IS NULL OR s."reference" IS NULL)`;
+}

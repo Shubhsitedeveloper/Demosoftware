@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { actionUser, type CurrentUser } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { db } from "@/lib/db";
@@ -13,8 +13,8 @@ import { SALE_STATUSES, SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constan
 import { rescoreLead } from "@/lib/leads";
 import { formatINR, monthLabel } from "@/lib/format";
 import { isDecided, normRef } from "@/lib/gromo-report";
-import { addedOverpayment, capEarning, planSaleChange, shareFor } from "@/lib/sales-core";
-import { lastApproval, monthKeyOf, syncLeadStatus } from "@/lib/sales";
+import { addedOverpayment, capEarning, correctionMoves, planSaleChange, rememberApproval, shareFor } from "@/lib/sales-core";
+import { isReferenceClash, monthKeyOf, syncLeadStatus } from "@/lib/sales";
 import { ledgerBalanceOf } from "@/lib/earnings";
 
 const schema = z.object({
@@ -81,59 +81,77 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     }
 
     // --- money: the same rules as the GroMo report import ------------------
-    const previous = to === "APPROVED" && from !== "APPROVED" && explicit == null ? await lastApproval(sale.id) : null;
+    // A re-approval always goes back to the month it was first counted in, whether the payout is typed or not.
     const change = planSaleChange(sale, to, {
       commission: sale.product.commission,
       sharePercent: shareFor(sale.user),
       earning: explicit,
-      lastEarning: previous?.earning,
-      lastApprovedAt: previous?.decidedAt,
+      lastEarning: explicit == null ? sale.previousEarning : null,
+      lastApprovedAt: sale.previousDecidedAt,
     });
     const next = change.next;
-
-    // --- money taken back that the agent may already have been paid -------
-    // The same net ledger (every month, carry included) as the payout sheet: only the
-    // overpayment THIS change adds is to be recovered, not an older one.
-    let clawback = 0;
-    const delta = change.moves.reduce((n, m) => n + m.delta, 0);
-    if (delta < 0) {
-      const ledger = await ledgerBalanceOf(sale.userId, null);
-      clawback = addedOverpayment(ledger.balance, delta);
-      if (clawback > 0) {
-        const msg = `${sale.user.name} has already been paid for this sale. Changing it leaves ${formatINR(clawback)} overpaid, to be recovered from the agent.`;
-        if (!isAdmin) throw new Error(`${msg} Only the admin can make this change.`);
-        if (!data.confirmClawback) return { done: false, needsConfirm: msg };
-      }
-    }
-
     const changed = statusChanged || next.earning !== sale.earning || reference !== undefined;
     if (!changed) return { done: true, status: to, earning: sale.earning };
+    const memory = rememberApproval(sale, change);
+    const moves = correctionMoves(sale, change);
+    const delta = change.moves.reduce((n, m) => n + m.delta, 0);
 
-    await db.$transaction(async (tx) => {
-      await tx.sale.update({
-        where: { id: sale.id },
-        data: {
-          status: next.status,
-          earning: next.earning,
-          agentPayout: next.agentPayout,
-          appliedAt: next.appliedAt,
-          decidedAt: next.decidedAt,
-          ...(reference !== undefined ? { reference } : {}),
-          ...(statusChanged ? { source: "MANUAL" } : {}),
+    let clawback = 0;
+    try {
+      clawback = await serializableRetry(() => db.$transaction(
+        async (tx) => {
+          // --- money taken back that the agent may already have been paid -------
+          // The same net ledger (every month, carry included) as the payout sheet, read in this
+          // serializable transaction: only the overpayment THIS change adds is to be recovered.
+          let recover = 0;
+          if (delta < 0) {
+            recover = addedOverpayment((await ledgerBalanceOf(sale.userId, null, tx)).balance, delta);
+            if (recover > 0) {
+              const msg = `${sale.user.name} has already been paid for this sale. Changing it leaves ${formatINR(recover)} overpaid, to be recovered from the agent.`;
+              if (!isAdmin) throw new Error(`${msg} Only the admin can make this change.`);
+              if (!data.confirmClawback) throw new NeedsConfirm(msg);
+            }
+          }
+          // Only if the sale is still exactly what this change was planned on (the report import may run meanwhile).
+          const res = await tx.sale.updateMany({
+            where: { id: sale.id, userId: sale.userId, status: sale.status, earning: sale.earning, agentPayout: sale.agentPayout, decidedAt: sale.decidedAt, reference: sale.reference },
+            data: {
+              status: next.status,
+              earning: next.earning,
+              agentPayout: next.agentPayout,
+              appliedAt: next.appliedAt,
+              decidedAt: next.decidedAt,
+              previousEarning: memory.previousEarning,
+              previousDecidedAt: memory.previousDecidedAt,
+              ...(reference !== undefined ? { reference } : {}),
+              ...(statusChanged ? { source: "MANUAL" } : {}),
+            },
+          });
+          if (res.count !== 1) throw new StaleSale();
+          if (moves.length) await tx.saleMoneyMove.createMany({ data: moves.map((m) => ({ saleId: sale.id, userId: sale.userId, month: m.month, delta: m.delta })) });
+          if (statusChanged) {
+            await tx.activity.create({
+              data: {
+                leadId: sale.leadId,
+                userId: user.id,
+                type: "STATUS",
+                note: `${sale.product.bank} ${sale.product.name}: ${SALE_STATUS_LABEL[from]} → ${SALE_STATUS_LABEL[to]}`,
+              },
+            });
+          }
+          await syncLeadStatus(sale.leadId, tx);
+          return recover;
         },
-      });
-      if (statusChanged) {
-        await tx.activity.create({
-          data: {
-            leadId: sale.leadId,
-            userId: user.id,
-            type: "STATUS",
-            note: `${sale.product.bank} ${sale.product.name}: ${SALE_STATUS_LABEL[from]} → ${SALE_STATUS_LABEL[to]}`,
-          },
-        });
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ));
+    } catch (e) {
+      if (e instanceof NeedsConfirm) return { done: false, needsConfirm: e.message };
+      if (e instanceof StaleSale || (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")) {
+        throw new Error("This sale was changed meanwhile (for example by a GroMo report import). Reload the page and try again.");
       }
-      await syncLeadStatus(sale.leadId, tx);
-    });
+      if (isReferenceClash(e)) throw new Error(user.role === "AGENT" ? REF_AGENT_MSG : "This reference already belongs to another sale. Check the number and try again.");
+      throw e;
+    }
 
     await Promise.all([
       rescoreLead(sale.leadId),
@@ -146,7 +164,7 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
         ...(from === "APPROVED" && sale.decidedAt && (change.reversing || change.lowering) ? { previousDecidedAt: sale.decidedAt.toISOString() } : {}),
         ...(reference !== undefined ? { reference } : {}),
         ...(clawback > 0 ? { clawback } : {}),
-        ...(change.reversing || change.lowering || change.restoring ? { agentId: sale.userId, shareMoves: change.moves } : {}),
+        ...(moves.length ? { agentId: sale.userId, shareMoves: moves } : {}),
       }),
     ]);
     for (const p of ["/sales", "/earnings", "/leaderboard", "/dashboard", `/leads/${sale.leadId}`]) revalidatePath(p);
@@ -155,6 +173,24 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
   });
 }
 
+/**
+ * A serializable transaction that lost to a concurrent one (P2034) is run again a couple of times: the
+ * guarded update then tells a real conflict (this sale changed) from a harmless one (another sale did).
+ */
+async function serializableRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (i >= tries || !(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")) throw e;
+    }
+  }
+}
+
+class NeedsConfirm extends Error {}
+class StaleSale extends Error {}
+
+const REF_AGENT_MSG = "This reference cannot be saved on this sale. Check the number, or ask your team leader to add it.";
 const REF_TRIES = 10;
 const REF_WINDOW = 60 * 60 * 1000;
 
@@ -175,14 +211,14 @@ async function checkReference(
   const agent = user.role === "AGENT";
   if (agent && !(await throttleCheck(key, REF_TRIES)).ok) throw new Error("Too many references could not be saved. Ask your team leader to add this one.");
   const clash = await db.sale.findFirst({
-    where: { OR: [{ reference: { equals: wanted, mode: "insensitive" } }, { id: typed }], NOT: { id: saleId } },
+    where: { OR: [{ referenceKey: wanted }, { id: typed }], NOT: { id: saleId } },
     select: { id: true },
   });
   if (!clash) return wanted;
   await audit(user.id, "sale.reference_clash", "sale", saleId, { reference: wanted });
   if (agent) {
     await throttleHit(key, REF_WINDOW);
-    throw new Error("This reference cannot be saved on this sale. Check the number, or ask your team leader to add it.");
+    throw new Error(REF_AGENT_MSG);
   }
   if (user.role === "ADMIN") throw new Error("This reference already belongs to another sale. Check the number and try again.");
   const visible = await db.sale.findFirst({ where: { AND: [{ id: clash.id }, scope] }, select: { id: true } });

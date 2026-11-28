@@ -114,7 +114,7 @@ export function SendLinkDialog({ leadId, products, templates: allTemplates, aiOn
   }
 
   const selected = products.find((p) => p.id === productId);
-  const block = dnc ? "This customer is on the Do-Not-Call list." : options?.block ?? null;
+  const block = dnc ? "This customer asked not to be contacted (Do not call list), so no link can be sent." : options?.block ?? null;
   return (
     <Dialog
       open={open}

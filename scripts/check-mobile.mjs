@@ -167,21 +167,63 @@ async function checkDialogs(page, ctx) {
   }
 }
 
-/** Uploads the app's own sample report and previews it (never applies), then checks the preview and its dialogs. */
+/**
+ * Admin only: uploads the app's own sample report and previews it (never applies), then checks the preview, that
+ * every "Create sale" button is fully on screen without scrolling anything sideways, and opens the Create sale dialog.
+ * Any step that cannot be reached is a failure, so a broken preview cannot pass silently.
+ */
 async function checkImportPreview(page, ctx) {
   const res = await page.request.get(`${BASE_URL}/sales/import/sample`);
-  if (!res.ok()) return;
+  if (!res.ok()) return fail(ctx, `sample report not available (${res.status()})`);
   const input = page.locator("input[type=file]");
-  if (!(await input.count())) return;
+  if (!(await input.count())) return fail(ctx, "no file input on the import page");
   await input.first().setInputFiles({ name: "sample.csv", mimeType: "text/csv", buffer: await res.body() });
   const preview = page.getByRole("button", { name: /^preview matches$/i });
-  if (!(await preview.isVisible({ timeout: 5000 }).catch(() => false)) || (await preview.isDisabled())) return;
+  // isVisible() does not wait; the file is parsed in the browser first, so wait for step 2 to appear.
+  const shown = await preview.waitFor({ state: "visible", timeout: 10000 }).then(() => true).catch(() => false);
+  if (!shown || (await preview.isDisabled())) {
+    return fail(ctx, "Preview matches is missing or disabled after uploading the sample report");
+  }
   await preview.click();
+  await page.getByText("3. Review and apply").waitFor({ timeout: 20000 }).catch(() => {});
   await settle(page);
-  await page.waitForTimeout(500);
   console.log("  after preview");
-  await checkState(page, `${ctx} [after preview]`);
-  await checkDialogs(page, `${ctx} [after preview]`);
+  const pctx = `${ctx} [after preview]`;
+  await checkState(page, pctx);
+
+  // Every visible Create sale button must sit inside the screen as laid out, not only inside a sideways scroller.
+  const create = page.locator("main button:visible", { hasText: /^\s*create sale\s*$/i });
+  const n = await create.count();
+  if (!n) return fail(pctx, "no visible Create sale button (the sample report has rows with no sale)");
+  const vw = page.viewportSize().width;
+  for (let i = 0; i < n; i++) {
+    const box = await create.nth(i).boundingBox();
+    if (box && (box.x < 0 || box.x + box.width > vw + 1)) fail(pctx, `Create sale button ${i + 1} is off-screen: x ${Math.round(box.x)}..${Math.round(box.x + box.width)} in ${vw}px`);
+  }
+  await create.first().click();
+  const dlg = page.locator("dialog[open]").first();
+  if (!(await dlg.waitFor({ state: "visible", timeout: 3000 }).then(() => true).catch(() => false))) return fail(pctx, "Create sale did not open a dialog");
+  // Wait for the dialog's choices to load so the real form is measured, not the loading line.
+  await dlg.locator("select").first().waitFor({ timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  console.log('  dialog "Create sale"');
+  await checkState(page, `${pctx} [dialog "Create sale"]`);
+  // A select whose chosen text is cut off on a phone hides what was picked.
+  const clipped = await dlg.locator("select").evaluateAll((els) => {
+    const ctx2d = document.createElement("canvas").getContext("2d");
+    return els
+      .filter((s) => {
+        if (!s.offsetWidth || s.selectedIndex < 0) return false;
+        const cs = getComputedStyle(s);
+        ctx2d.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const room = s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        return ctx2d.measureText(s.options[s.selectedIndex].text).width > room + 1;
+      })
+      .map((s) => s.id || s.name || "select");
+  });
+  for (const id of clipped) fail(`${pctx} [dialog "Create sale"]`, `select #${id} cuts off its text`);
+  await page.keyboard.press("Escape");
+  await dlg.waitFor({ state: "hidden", timeout: 2000 }).catch(() => {});
 }
 
 async function login(page, email) {
@@ -248,7 +290,7 @@ async function run() {
           await settle(page);
           await checkState(page, ctx);
           await checkDialogs(page, ctx);
-          if (path === "/sales/import" && resp.status() < 400) await checkImportPreview(page, ctx);
+          if (path === "/sales/import" && u.role === "admin" && resp.status() < 400) await checkImportPreview(page, ctx);
         }
         await context.close();
       }

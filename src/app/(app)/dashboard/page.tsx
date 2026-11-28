@@ -1,6 +1,6 @@
 import Link from "next/link";
 import {
-  AlarmClock, ArrowRight, BadgeIndianRupee, CheckCircle2, Circle, FileUp, Flame, IndianRupee, Link2, PhoneCall, PhoneIncoming, Percent, Trophy, Users,
+  AlarmClock, ArrowRight, BadgeIndianRupee, CheckCircle2, Circle, FileUp, Flame, IndianRupee, Link2, PhoneCall, PhoneIncoming, Percent, Trophy, Upload, UserPlus, Wallet,
 } from "lucide-react";
 import { requireUser, type CurrentUser } from "@/lib/auth";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { buttonClass } from "@/components/ui/button";
 import { formatINR, formatNum, plural } from "@/lib/format";
 import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, type LeadStatus } from "@/lib/constants";
 import { TrendChart } from "@/components/charts/trend-chart";
+import { FirstRunTips } from "@/components/shell/first-run-tips";
 import { BarList } from "@/components/charts/bar-list";
 import { Funnel } from "@/components/charts/funnel";
 import { adminSetup, agentDashboard, teamDashboard, teamToday } from "./_data";
@@ -32,16 +33,7 @@ export default async function DashboardPage() {
         title={`${greeting()}, ${user.name.split(" ")[0]}`}
         description={todayLabel()}
         actions={
-          user.role === "ADMIN" ? (
-            <>
-              <Link href="/team" className={buttonClass("outline", "md")}>
-                <Users className="h-4 w-4" aria-hidden /> Team
-              </Link>
-              <Link href="/sales/import" className={buttonClass("primary", "md")}>
-                <FileUp className="h-4 w-4" aria-hidden /> Import GroMo report
-              </Link>
-            </>
-          ) : (
+          user.role === "ADMIN" ? undefined : (
             <Link href="/calling" className={buttonClass("primary", "md")}>
               <PhoneCall className="h-4 w-4" aria-hidden /> Start calling
             </Link>
@@ -58,6 +50,16 @@ async function AgentView({ user }: { user: CurrentUser }) {
   const pct = d.callTarget ? Math.round((d.calls / d.callTarget) * 100) : 0;
   return (
     <div className="space-y-5">
+      <FirstRunTips
+        storageKey="tips-agent-v1"
+        title="How to use this app"
+        steps={[
+          <span key="1"><span className="font-medium text-fg">Add your GroMo links</span> once, under Cards &amp; Links, so every sale is paid to you.</span>,
+          <span key="2">Tap <span className="font-medium text-fg">Start calling</span>. The app picks who to call next: due follow-ups first, then the hottest leads.</span>,
+          <span key="3">After each call, tap what happened, then <span className="font-medium text-fg">Save &amp; next</span>. If the customer says &ldquo;call me later&rdquo;, pick a follow-up time and they come back to you then.</span>,
+          <span key="4">Customer interested? Tap <span className="font-medium text-fg">Send GroMo link</span> to send the application on WhatsApp. When GroMo approves the card, your share shows under <span className="font-medium text-fg">My earnings</span>.</span>,
+        ]}
+      />
       {d.cardsWithoutMyLink > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary-soft/50 p-4 text-sm" role="status">
           <p className="min-w-0 flex-1 basis-56">
@@ -91,7 +93,9 @@ async function AgentView({ user }: { user: CurrentUser }) {
         <Stat label="Connected today" value={d.connected} icon={PhoneIncoming} tone="info" sub={d.calls ? `${Math.round((d.connected / d.calls) * 100)}% connect rate` : undefined} />
         <Stat label="Links sent today" value={d.links} icon={Link2} tone="warning" />
         <Stat label="Approvals this month" value={d.approvals} icon={CheckCircle2} tone="success" sub={`Target ${d.salesTarget}`} />
-        <Stat label="My earnings this month" value={formatINR(d.earning)} icon={IndianRupee} tone="primary" sub={d.gross ? `${user.payoutShare}% of ${formatINR(d.gross)}` : `Your share is ${user.payoutShare}%`} />
+        <Link href="/earnings" className="block rounded-2xl hover:opacity-90 active:opacity-70" aria-label={`My earnings this month: ${formatINR(d.earning)}. Open my earnings`}>
+          <Stat label="My earnings this month" value={formatINR(d.earning)} icon={IndianRupee} tone="primary" sub={<>{d.gross ? `${user.payoutShare}% of ${formatINR(d.gross)}` : `Your share is ${user.payoutShare}%`} <ArrowRight className="h-3 w-3" aria-hidden /></>} />
+        </Link>
       </div>
 
       <Card>
@@ -153,6 +157,21 @@ async function TeamView({ user }: { user: CurrentUser }) {
   // From sm up the stats row comes first again (it fits on one screen there).
   return (
     <div className="flex flex-col gap-5">
+      {isAdmin && <OwnerShortcuts />}
+      {isAdmin && (
+        <div className="sm:-order-3">
+          <FirstRunTips
+            storageKey="tips-owner-v1"
+            title="How the money works"
+            steps={[
+              <span key="1">Agents send customers your GroMo links. GroMo pays the agency for every card it approves.</span>,
+              <span key="2">Whenever you get a new report from GroMo (weekly works well), tap <span className="font-medium text-fg">Import GroMo report</span>. Approvals and each agent&apos;s earnings update by themselves.</span>,
+              <span key="3">Each agent earns their share (set on the Team page) of what GroMo pays. <span className="font-medium text-fg">Pay agents</span> shows who is owed how much; record each payment there.</span>,
+              <span key="4">If GroMo later reverses an approval, that earning comes off what the agent is owed (if it was already paid, Pay agents shows it as overpaid). The report preview shows this before anything changes.</span>,
+            ]}
+          />
+        </div>
+      )}
       {setup && (
         <Card className="sm:-order-2">
           <CardHeader title="Finish setting up" description={`${setup.filter((s) => s.done).length} of ${setup.length} steps done. This card disappears when everything is ready.`} />
@@ -357,5 +376,30 @@ async function TeamView({ user }: { user: CurrentUser }) {
         </Card>
       </div>
     </div>
+  );
+}
+
+/** The owner's everyday jobs, one tap each (on a phone most of them are otherwise behind the More menu). */
+function OwnerShortcuts() {
+  const items = [
+    { href: "/sales/import", icon: FileUp, label: "Import GroMo report", sub: "Update approvals and earnings", primary: true },
+    { href: "/earnings", icon: Wallet, label: "Pay agents", sub: "See who is owed and record a payment" },
+    { href: "/leads/import", icon: Upload, label: "Import leads", sub: "Add customers to call from a CSV file" },
+    { href: "/team", icon: UserPlus, label: "Add agents", sub: "Logins, targets and their share" },
+  ];
+  return (
+    <nav aria-label="Quick actions" className="grid grid-cols-2 gap-3 sm:-order-3 lg:grid-cols-4">
+      {items.map((it) => (
+        <Link
+          key={it.href}
+          href={it.href}
+          className={`flex min-h-11 flex-col gap-1 rounded-2xl border p-3.5 shadow-card transition-colors active:opacity-80 ${it.primary ? "border-primary bg-primary text-on-primary hover:bg-primary-hover" : "border-border bg-surface hover:bg-surface-2"}`}
+        >
+          <it.icon className="h-5 w-5" aria-hidden />
+          <span className="text-sm leading-snug font-semibold">{it.label}</span>
+          <span className={`text-xs leading-snug ${it.primary ? "opacity-85" : "text-fg-muted"}`}>{it.sub}</span>
+        </Link>
+      ))}
+    </nav>
   );
 }

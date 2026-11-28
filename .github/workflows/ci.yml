@@ -79,3 +79,61 @@ jobs:
         run: node scripts/db-sync.mjs
       - name: Database tests
         run: npm run test:db
+
+  build:
+    # `next build` catches route, segment config and server/client boundary errors that tsc and vitest miss.
+    # The built app is then started on a throwaway database with demo data and checked at phone widths
+    # (scripts/check-mobile.mjs: every page for admin, team leader and agent, the report preview and Create sale).
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DATABASE_URL_UNPOOLED: postgresql://ci:ci@localhost:5432/ci
+      # Throwaway keys for this job only (32 zero bytes and 32 0x01 bytes, base64). Never used anywhere real.
+      ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      HASH_KEY: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
+      # Plain http on localhost, and the demo admin has no authenticator app.
+      COOKIE_SECURE: "false"
+      TWO_STEP_REQUIRED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Prisma client
+        run: npx prisma generate
+      - name: Build
+        run: npx next build
+      - name: Database with demo data
+        run: |
+          node scripts/db-sync.mjs
+          SEED_FORCE=1 npm run db:seed
+      - name: Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Phone layout check (360px and 390px)
+        run: |
+          npx next start -p 3100 > next.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null http://localhost:3100/login && break; sleep 1; done
+          BASE_URL=http://localhost:3100 node scripts/check-mobile.mjs
+      - name: Server log
+        if: failure()
+        run: cat next.log || true

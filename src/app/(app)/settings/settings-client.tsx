@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { LogOut, Monitor, Pencil, Plus, Search, Smartphone, Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/dialog";
+import { useConfirmItsYou } from "./confirm-its-you";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
@@ -216,8 +217,9 @@ export function TemplatesManager({ templates }: { templates: Tpl[] }) {
   );
 }
 
-export function PurgeForm() {
+export function PurgeForm({ twoStep }: { twoStep: boolean }) {
   const [pending, start] = useTransition();
+  const reauth = useConfirmItsYou(twoStep);
   const [days, setDays] = useState(180);
   const [preview, setPreview] = useState<{ count: number; dnc: number; days: number } | null>(null);
   return (
@@ -256,24 +258,27 @@ export function PurgeForm() {
         confirmLabel="Delete permanently"
         danger
         loading={pending}
-        onConfirm={() =>
-          preview &&
+        onConfirm={function purge() {
+          if (!preview) return;
           start(async () => {
             const res = await purgeLeadsAction(preview.days);
+            setPreview(null);
+            if (reauth.needsConfirm(res, purge)) return;
             if (res.ok) toast.success(`${plural(res.data.count, "lead")} deleted`);
             else toast.error(res.error);
-            setPreview(null);
-          })
-        }
+          });
+        }}
       />
+      {reauth.dialog}
     </div>
   );
 }
 
 type Found = { id: string; name: string; dnc: boolean; activities: number; sales: number; approvedSales: number };
 
-export function EraseCustomer() {
+export function EraseCustomer({ twoStep }: { twoStep: boolean }) {
   const [pending, start] = useTransition();
+  const reauth = useConfirmItsYou(twoStep);
   const [phone, setPhone] = useState("");
   const [found, setFound] = useState<Found | null>(null);
   const [block, setBlock] = useState(true);
@@ -328,20 +333,22 @@ export function EraseCustomer() {
         confirmLabel="Erase permanently"
         danger
         loading={pending}
-        onConfirm={() =>
-          found &&
+        onConfirm={function erase() {
+          if (!found) return;
           start(async () => {
             const res = await eraseLeadAction(found.id, block);
             setConfirmOpen(false);
+            if (reauth.needsConfirm(res, erase)) return;
             if (res.ok) {
               toast.success(res.message);
               setFound(null);
               setPhone("");
               setNote(res.data.blocked ? "Erased. The number is blocked from being added again." : "Erased.");
             } else toast.error(res.error);
-          })
-        }
+          });
+        }}
       />
+      {reauth.dialog}
     </div>
   );
 }

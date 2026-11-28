@@ -70,7 +70,9 @@ export function CreateSaleDialog({ rowNumber, row, options, onClose, onCreated }
   const phoneOk = !isNew || !!choices?.rowHasFullPhone || (/^[6-9]\d{9}$/.test(phoneDigits) && (!choices?.last4 || phoneDigits.endsWith(choices.last4)));
   /** The chosen customer belongs to someone else than the agent who is paid for this sale. */
   const otherOwner = !!lead && !!agent && !agent.direct && lead.agentId !== agent.id;
-  const ready = !!choices && !choices.existingSaleId && !!agentId && !!productId && !!leadId && phoneOk;
+  /** One sale per customer and card: this customer already has one for the chosen card. */
+  const cardTaken = !!lead && !!productId && lead.cards.includes(productId);
+  const ready = !!choices && !choices.existingSaleId && !cardTaken && !!agentId && !!productId && !!leadId && phoneOk;
 
   const search = () => {
     const q = query.trim();
@@ -155,12 +157,12 @@ export function CreateSaleDialog({ rowNumber, row, options, onClose, onCreated }
                   <Search className="h-4 w-4" aria-hidden />
                 </Button>
               </div>
-              {searched != null && !searching && (
-                <p className="mt-1 text-xs text-fg-muted" role="status">
-                  {found.length ? `${found.length} found. Choose below.` : `No customer matches "${searched}". Add a new customer below.`}
-                </p>
-              )}
             </Field>
+          )}
+          {!choices.rowHasFullPhone && searched != null && !searching && (
+            <p className="-mt-2 text-xs font-medium text-fg-muted" role="status">
+              {found.length ? `${found.length} found. Choose below.` : `No customer matches "${searched}". Add a new customer below.`}
+            </p>
           )}
 
           <Field label="Customer" htmlFor="cs-lead" hint={leadHint(choices, leads.length)}>
@@ -170,7 +172,7 @@ export function CreateSaleDialog({ rowNumber, row, options, onClose, onCreated }
                 <option key={l.id} value={l.id}>{l.name} · XXXXXX{l.phoneLast4} · {l.agent ?? "Unassigned"}</option>
               ))}
               {choices.canCreateLead && (
-                <option value={NEW_LEAD}>{choices.rowHasFullPhone ? "New customer from this row's mobile number" : "New customer (enter the mobile number)"}</option>
+                <option value={NEW_LEAD}>{choices.rowHasFullPhone ? "New customer (number from report)" : "New customer"}</option>
               )}
             </Select>
           </Field>
@@ -193,7 +195,12 @@ export function CreateSaleDialog({ rowNumber, row, options, onClose, onCreated }
             </div>
           )}
 
-          <Field label="Card" htmlFor="cs-product" hint={choices.productId ? "Matched from the card name in the report." : "The card name in the report did not match one card. Choose it."}>
+          <Field
+            label="Card"
+            htmlFor="cs-product"
+            error={cardTaken ? "This customer already has a sale for this card (usually an earlier application). One customer can have one sale per card. Check that sale in Sales." : undefined}
+            hint={choices.productId ? "Matched from the card name in the report." : "The card name in the report did not match one card. Choose it."}
+          >
             <Select id="cs-product" value={productId} onChange={(e) => setProductId(e.target.value)} disabled={pending}>
               <option value="" disabled>Choose…</option>
               {choices.products.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}

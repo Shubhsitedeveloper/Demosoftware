@@ -59,7 +59,8 @@ function genPassword() {
 
 /**
  * "Confirm it's you": the signed-in admin's own password, plus a code when they use two-step
- * sign-in. Asked before changing anyone's sign-in details (password, two-step, email).
+ * sign-in. Asked before changing anyone's sign-in details (password, two-step, email) and
+ * before giving or taking away admin rights (add, promote, demote, deactivate, reactivate an admin).
  * Field names authPassword / authCode are read by the server actions.
  */
 function ConfirmItsYou({ meTwoStep }: { meTwoStep: boolean }) {
@@ -88,6 +89,8 @@ function UserForm({ row, leaders, meTwoStep, onDone }: { row?: TeamRow; leaders:
   const [role, setRole] = useState<Role>(row?.role ?? "AGENT");
   const [email, setEmail] = useState(row?.email ?? "");
   const emailChanged = !!row && email.trim().toLowerCase() !== row.email.toLowerCase();
+  // Giving or taking away admin rights needs the admin's own password (see team/actions.ts).
+  const adminChange = row ? (row.role === "ADMIN") !== (role === "ADMIN") : role === "ADMIN";
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [pending, start] = useTransition();
@@ -138,12 +141,15 @@ function UserForm({ row, leaders, meTwoStep, onDone }: { row?: TeamRow; leaders:
         <Field label="GroMo partner ID" htmlFor="u-gromo"><Input id="u-gromo" name="gromoId" defaultValue={row?.gromoId ?? ""} maxLength={40} /></Field>
         <Field label="Phone (optional)" htmlFor="u-phone" className="sm:col-span-2"><Input id="u-phone" name="phone" inputMode="tel" defaultValue={row?.phone ?? ""} maxLength={20} /></Field>
       </div>
-      {emailChanged && (
-        <>
-          <p className="text-sm text-fg-muted">{row.name} will sign in with the new email and is signed out on all devices.</p>
-          <ConfirmItsYou meTwoStep={meTwoStep} />
-        </>
+      {emailChanged && <p className="text-sm text-fg-muted">{row.name} will sign in with the new email and is signed out on all devices.</p>}
+      {adminChange && (
+        <p className="text-sm text-fg-muted">
+          {role === "ADMIN"
+            ? "Admins can see every phone number, export data and manage the team. All admins are told when an admin is added, and the new admin must turn on two-step sign-in within 7 days."
+            : `${row?.name ?? "This user"} will lose admin rights and is signed out on all devices. All admins are told.`}
+        </p>
       )}
+      {(emailChanged || adminChange) && <ConfirmItsYou meTwoStep={meTwoStep} />}
       {!row && (
         <Field label="Initial password" htmlFor="u-pw" hint="At least 10 characters, with letters and numbers. The user must choose their own password when they first sign in.">
           <div className="flex gap-2">
@@ -272,7 +278,7 @@ function TargetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
   );
 }
 
-function DeactivateDialog({ row, rows, onDone }: { row: TeamRow; rows: TeamRow[]; onDone: () => void }) {
+function DeactivateDialog({ row, rows, meTwoStep, onDone }: { row: TeamRow; rows: TeamRow[]; meTwoStep: boolean; onDone: () => void }) {
   const [to, setTo] = useState("");
   const [pending, start] = useTransition();
   const others = rows.filter((r) => r.active && r.id !== row.id && r.role !== "ADMIN");
@@ -287,20 +293,20 @@ function DeactivateDialog({ row, rows, onDone }: { row: TeamRow; rows: TeamRow[]
       footer={
         <>
           <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>Cancel</Button>
-          <Button
-            variant="danger"
-            loading={pending}
-            disabled={n > 0 && !to}
-            onClick={() =>
-              start(async () => {
-                const res = await setActiveAction(row.id, false, n > 0 ? to : null);
-                if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
-              })
-            }
-          >
+          <Button type="submit" form="deactivate-form" variant="danger" loading={pending} disabled={n > 0 && !to}>
             Deactivate user
           </Button>
         </>
+      }
+    >
+    <form
+      id="deactivate-form"
+      className="space-y-4"
+      action={(fd) =>
+        start(async () => {
+          const res = await setActiveAction(row.id, false, n > 0 ? to : null, row.role === "ADMIN" ? reauthFrom(fd) : undefined);
+          if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
+        })
       }
     >
       {n > 0 ? (
@@ -314,13 +320,47 @@ function DeactivateDialog({ row, rows, onDone }: { row: TeamRow; rows: TeamRow[]
       ) : (
         <p className="text-sm text-fg-muted">{row.name} has no open leads, so nothing needs to be reassigned.</p>
       )}
+      {row.role === "ADMIN" && <ConfirmItsYou meTwoStep={meTwoStep} />}
+    </form>
+    </Dialog>
+  );
+}
+
+/** Reactivating an admin gives admin rights back, so it asks "Confirm it's you" too. */
+function ReactivateAdminDialog({ row, meTwoStep, onDone }: { row: TeamRow; meTwoStep: boolean; onDone: () => void }) {
+  const [pending, start] = useTransition();
+  return (
+    <Dialog
+      open
+      onClose={onDone}
+      className="sm:max-w-md"
+      title={`Reactivate ${row.name}?`}
+      description="They can sign in again as an admin. All admins are told."
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>Cancel</Button>
+          <Button type="submit" form="reactivate-form" loading={pending}>Reactivate user</Button>
+        </>
+      }
+    >
+      <form
+        id="reactivate-form"
+        action={(fd) =>
+          start(async () => {
+            const res = await setActiveAction(row.id, true, null, reauthFrom(fd));
+            if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
+          })
+        }
+      >
+        <ConfirmItsYou meTwoStep={meTwoStep} />
+      </form>
     </Dialog>
   );
 }
 
 type ModalState =
   | { kind: "create" }
-  | { kind: "edit" | "reset" | "target" | "deactivate" | "twostep"; row: TeamRow }
+  | { kind: "edit" | "reset" | "target" | "deactivate" | "reactivate" | "twostep"; row: TeamRow }
   | null;
 
 function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolean; meId: string; onOpen: (m: ModalState) => void }) {
@@ -369,6 +409,7 @@ function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolea
                   role="menuitem"
                   onClick={() => {
                     if (row.active) { setOpen(false); onOpen({ kind: "deactivate", row }); }
+                    else if (row.role === "ADMIN") { setOpen(false); onOpen({ kind: "reactivate", row }); }
                     else act(() => setActiveAction(row.id, true));
                   }}
                 >
@@ -483,7 +524,8 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
       {modal?.kind === "edit" && <UserForm key={modal.row.id} row={modal.row} leaders={leaders} meTwoStep={meTwoStep} onDone={close} />}
       {modal?.kind === "reset" && <ResetForm row={modal.row} meTwoStep={meTwoStep} onDone={close} />}
       {modal?.kind === "target" && <TargetForm row={modal.row} onDone={close} />}
-      {modal?.kind === "deactivate" && <DeactivateDialog row={modal.row} rows={rows} onDone={close} />}
+      {modal?.kind === "deactivate" && <DeactivateDialog row={modal.row} rows={rows} meTwoStep={meTwoStep} onDone={close} />}
+      {modal?.kind === "reactivate" && <ReactivateAdminDialog row={modal.row} meTwoStep={meTwoStep} onDone={close} />}
       {modal?.kind === "twostep" && <TwoStepOffDialog row={modal.row} meTwoStep={meTwoStep} onDone={close} />}
     </>
   );

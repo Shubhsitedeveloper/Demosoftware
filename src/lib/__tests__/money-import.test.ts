@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  istMonthKey, lastApprovalFromMeta, nextSaleState, planSaleChange, addedOverpayment, reversedShareFromMeta, shareMoves,
+  istMonthKey, nextSaleState, planSaleChange, addedOverpayment, shareMoves, rememberApproval, correctionMoves,
 } from "../sales-core";
 import {
   addToTotals, bestProduct, bucketOf, emptyTotals, maskedPhoneHint, productScore, resolveStatus, totalsGap,
@@ -84,41 +84,38 @@ describe("shareMoves / addedOverpayment", () => {
   });
 });
 
-describe("previous approval from the audit log", () => {
-  const meta = (o: object) => JSON.stringify(o);
-  it("keeps the newest payout and the earliest approval date", () => {
-    const r = lastApprovalFromMeta([
-      meta({ previousEarning: 2600, previousDecidedAt: "2026-11-02T06:30:00.000Z" }),
-      "not json",
-      meta({ previousEarning: 2000, previousDecidedAt: "2026-10-15T06:30:00.000Z" }),
-      null,
-    ]);
-    expect(r).toEqual({ earning: 2600, decidedAt: oct });
+describe("what a sale remembers about its approval", () => {
+  const none = { previousEarning: null, previousDecidedAt: null };
+  it("keeps the payout and the approval date when an approval is reversed", () => {
+    const change = planSaleChange(approved, "REJECTED", opts);
+    expect(rememberApproval({ ...approved, ...none }, change)).toEqual({ previousEarning: 2600, previousDecidedAt: oct });
   });
-  it("older entries without a date still give the payout", () => {
-    expect(lastApprovalFromMeta([meta({ previousEarning: 0 }), meta({ previousEarning: 1500 })])).toEqual({ earning: 1500, decidedAt: null });
+  it("keeps the newest payout but the EARLIEST approval date", () => {
+    const later = { ...approved, earning: 3000, agentPayout: 2100, decidedAt: nov, previousEarning: 2600, previousDecidedAt: oct };
+    expect(rememberApproval(later, planSaleChange(later, "REJECTED", opts))).toEqual({ previousEarning: 3000, previousDecidedAt: oct });
+  });
+  it("changes nothing on a first approval, and a re-approval restores both", () => {
+    const open = { status: "APPLIED", earning: 0, agentPayout: 0, appliedAt: oct, decidedAt: null, ...none };
+    expect(rememberApproval(open, planSaleChange(open, "APPROVED", opts))).toEqual(none);
+    const reversed = { ...open, status: "REJECTED", decidedAt: nov, previousEarning: 2600, previousDecidedAt: oct };
+    const again = planSaleChange(reversed, "APPROVED", { ...opts, lastEarning: 2600, lastApprovedAt: oct, now: new Date("2026-12-05T06:30:00Z") });
+    expect(again.next).toMatchObject({ earning: 2600, decidedAt: oct });
+    expect(again.restoring).toBe(true);
+  });
+  it("a re-approval with a typed payout still goes back to the first approval month", () => {
+    const reversed = { status: "REJECTED", earning: 0, agentPayout: 0, appliedAt: oct, decidedAt: nov };
+    const r = planSaleChange(reversed, "APPROVED", { ...opts, earning: 1500, lastApprovedAt: oct, now: new Date("2026-12-05T06:30:00Z") });
+    expect(r.next).toMatchObject({ earning: 1500, decidedAt: oct });
   });
 });
 
-describe("reversed share on the payout sheet", () => {
-  const log = (agentId: string, moves: { month: string; delta: number }[]) => JSON.stringify({ from: "APPROVED", agentId, shareMoves: moves });
-  it("is written in the exact form the payout sheet searches for", () => {
-    const moves = planSaleChange(approved, "REJECTED", opts).moves;
-    expect(log("a", moves)).toContain('{"month":"2026-10","delta":-1820}');
-  });
-  it("nets reversals and re-approvals per agent for the month", () => {
-    const r = reversedShareFromMeta(
-      [
-        log("a", [{ month: "2026-10", delta: -1820 }]),
-        log("a", [{ month: "2026-10", delta: -700 }]),
-        log("a", [{ month: "2026-10", delta: 700 }]),
-        log("b", [{ month: "2026-10", delta: -500 }, { month: "2026-11", delta: 500 }]),
-        log("c", [{ month: "2026-11", delta: -900 }]),
-        "{broken",
-      ],
-      "2026-10",
-    );
-    expect(Object.fromEntries(r)).toEqual({ a: 1820, b: 500 });
+describe("corrections recorded for the payout sheet", () => {
+  it("records reversals, lowerings and re-approvals, never a first approval", () => {
+    expect(correctionMoves(approved, planSaleChange(approved, "REJECTED", opts))).toEqual([{ month: "2026-10", delta: -1820 }]);
+    const open = { status: "APPLIED", earning: 0, agentPayout: 0, appliedAt: oct, decidedAt: null };
+    expect(correctionMoves(open, planSaleChange(open, "APPROVED", opts))).toEqual([]);
+    const reversed = { ...open, status: "REJECTED", decidedAt: nov };
+    expect(correctionMoves(reversed, planSaleChange(reversed, "APPROVED", { ...opts, lastEarning: 2600, lastApprovedAt: oct }))).toEqual([{ month: "2026-10", delta: 1820 }]);
   });
 });
 

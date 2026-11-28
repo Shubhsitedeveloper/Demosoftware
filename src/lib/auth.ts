@@ -8,7 +8,17 @@ import { randomToken, sha256 } from "./crypto";
 import { clientInfo } from "./request";
 import { throttleClear, throttleCleanup, throttleRelease, throttleSlot, throttleTake } from "./throttle";
 import { failureAudit, minutesText } from "./attempts";
-import { isSecureCookieEnv, LEGACY_SESSION_COOKIE, readSessionToken, SESSION_COOKIE_NAMES, sessionCookieName } from "./session-core";
+import {
+  isSecureCookieEnv,
+  LEGACY_SESSION_COOKIE,
+  readSessionToken,
+  REAUTH_REQUIRED,
+  recentlyConfirmed,
+  SESSION_COOKIE_NAMES,
+  sessionCookieName,
+  twoStepDeadline,
+  twoStepOverdue,
+} from "./session-core";
 import type { Role } from "./constants";
 
 const SESSION_DAYS = 7;
@@ -34,7 +44,13 @@ export type CurrentUser = {
   payoutShare: number;
   /** Set by an admin-created account or an admin password reset: the app is closed until they choose their own. */
   mustChangePassword: boolean;
+  /** Admins only, while two-step sign-in is off: the date it becomes required. */
+  twoStepDueAt?: Date | null;
+  /** Past that date: the app is closed (except two-step setup) until it is turned on. */
+  twoStepOverdue?: boolean;
 };
+
+const TWO_STEP_OVERDUE = "Two-step sign-in is now required for admin accounts. Open Settings and turn it on to continue.";
 
 export async function hashPassword(pw: string) {
   return bcrypt.hash(pw, 12);
@@ -50,7 +66,8 @@ export async function createSession(userId: string) {
   const token = randomToken();
   const { ip, userAgent } = await clientInfo();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
-  await db.session.create({ data: { tokenHash: sha256(token), userId, expiresAt, ip, userAgent } });
+  // Signing in with the password (and code) counts as a fresh "Confirm it's you" for this session.
+  await db.session.create({ data: { tokenHash: sha256(token), userId, expiresAt, ip, userAgent, reauthAt: new Date() } });
   // housekeeping: drop expired sessions and counters
   await Promise.all([db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } }), throttleCleanup()]).catch(() => {});
   const jar = await cookies();
@@ -72,6 +89,25 @@ export async function sessionToken(): Promise<string | undefined> {
 export async function currentSessionHash(): Promise<string> {
   const token = await sessionToken();
   return token ? sha256(token) : "";
+}
+
+/** Records a successful "Confirm it's you" on this request's session (opens export, purge and erase for a few minutes). */
+export async function markSessionConfirmed(): Promise<void> {
+  const token = await sessionToken();
+  if (token) await db.session.updateMany({ where: { tokenHash: sha256(token) }, data: { reauthAt: new Date() } });
+}
+
+/** Whether this request's session confirmed its password in the last few minutes. */
+export async function sessionRecentlyConfirmed(): Promise<boolean> {
+  const token = await sessionToken();
+  if (!token) return false;
+  const s = await db.session.findUnique({ where: { tokenHash: sha256(token) }, select: { reauthAt: true } });
+  return recentlyConfirmed(s?.reauthAt, Date.now());
+}
+
+/** For export, purge and erase: refuses unless this session confirmed its password in the last few minutes. */
+export async function requireRecentAuth(): Promise<void> {
+  if (!(await sessionRecentlyConfirmed())) throw new Error(REAUTH_REQUIRED);
 }
 
 export async function destroySession() {
@@ -98,7 +134,11 @@ async function loadUser(touch: boolean): Promise<CurrentUser | null> {
     await db.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
   }
   const u = session.user;
-  return { id: u.id, name: u.name, email: u.email, role: u.role as Role, leaderId: u.leaderId, payoutShare: u.payoutShare, mustChangePassword: u.mustChangePassword };
+  const twoStepDueAt = twoStepDeadline(u);
+  return {
+    id: u.id, name: u.name, email: u.email, role: u.role as Role, leaderId: u.leaderId, payoutShare: u.payoutShare, mustChangePassword: u.mustChangePassword,
+    twoStepDueAt, twoStepOverdue: twoStepOverdue(twoStepDueAt, Date.now(), { TWO_STEP_REQUIRED: process.env.TWO_STEP_REQUIRED }),
+  };
 }
 
 /**
@@ -107,32 +147,37 @@ async function loadUser(touch: boolean): Promise<CurrentUser | null> {
  */
 export const getSessionUser = cache(() => loadUser(true));
 
-/** A signed-in user who may use the app (null while a password change is still required). */
+/** A signed-in user who may use the app (null while a password change, or an admin's overdue two-step setup, is still required). */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const user = await getSessionUser();
-  return user && !user.mustChangePassword ? user : null;
+  return user && !user.mustChangePassword && !user.twoStepOverdue ? user : null;
 });
 
 /** For background polling: reads the session without counting as activity, so an open tab still times out. */
 export const getPassiveUser = async () => {
   const user = await loadUser(false);
-  return user && !user.mustChangePassword ? user : null;
+  return user && !user.mustChangePassword && !user.twoStepOverdue ? user : null;
 };
 
 export async function requireUser(roles?: Role[]): Promise<CurrentUser> {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   if (user.mustChangePassword) redirect("/change-password");
+  if (user.twoStepOverdue) redirect("/two-step-setup");
   // A page this role cannot see answers 404 (no hint that it exists), not a 200 redirect.
   if (roles && !roles.includes(user.role)) notFound();
   return user;
 }
 
-/** For server actions: throws instead of redirecting. */
-export async function actionUser(roles?: Role[]): Promise<CurrentUser> {
+/**
+ * For server actions: throws instead of redirecting. `allowTwoStepDue` is only for the
+ * two-step setup actions, which must keep working once an admin's grace period is over.
+ */
+export async function actionUser(roles?: Role[], opts: { allowTwoStepDue?: boolean } = {}): Promise<CurrentUser> {
   const user = await getSessionUser();
   if (!user) throw new Error("Your session has expired. Please sign in again.");
   if (user.mustChangePassword) throw new Error("Please change your password before continuing.");
+  if (user.twoStepOverdue && !opts.allowTwoStepDue) throw new Error(TWO_STEP_OVERDUE);
   if (roles && !roles.includes(user.role)) throw new Error("You don't have permission to do this");
   return user;
 }

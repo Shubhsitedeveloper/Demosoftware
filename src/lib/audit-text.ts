@@ -62,7 +62,7 @@ function toneOf(action: string): AuditText["tone"] {
 }
 
 /** Keys already told in the sentence, or not useful to an owner. */
-const HIDE = new Set(["name", "email", "self", "leadId", "saleId", "productId", "userId", "id", "from", "to", "q", "throttled"]);
+const HIDE = new Set(["name", "email", "self", "leadId", "saleId", "productId", "userId", "id", "from", "to", "q", "throttled", "alert", "reason"]);
 const KEY_LABEL: Record<string, string> = {
   count: "Count", olderThanDays: "Older than (days)", dncKept: "Do-Not-Call numbers kept blocked", leadsMoved: "Leads moved", movedTo: "Moved to",
   callsPerDay: "Calls per day", sales: "Sales target", earning: "Earning", month: "Month", role: "Role", payoutShare: "Payout share %",
@@ -118,6 +118,9 @@ export function describeAudit(row: AuditRow, names: AuditNames = {}): AuditText 
     case "login.code_failed": label = "Wrong sign-in code"; sentence = m.throttled ? `${who}'s two-step sign-in was paused after too many wrong codes.` : `${who}'s password was accepted but a wrong two-step code was entered.`; break;
     case "user.two_step_on": label = "Two-step sign-in on"; sentence = `${who} turned on two-step sign-in.`; break;
     case "user.two_step_off": label = "Two-step sign-in off"; sentence = m.self ? `${who} turned off their two-step sign-in.` : `${who} turned off two-step sign-in for ${member}.`; break;
+    case "user.two_step_setup_failed": label = "Two-step setup failed"; sentence = m.throttled ? `${who}'s two-step setup was paused after too many wrong attempts.` : `${who} entered a wrong ${m.reason === "password" ? "password" : "code"} while turning on two-step sign-in.`; break;
+    case "user.two_step_manage_failed": label = "Two-step change failed"; sentence = m.throttled ? `${who}'s two-step changes were paused after too many wrong attempts.` : `${who} entered a wrong ${m.reason === "password" ? "password" : "code"} while changing two-step sign-in.`; break;
+    case "user.reauth_failed": label = "Confirm it's you failed"; sentence = m.throttled ? `${who}'s "Confirm it's you" was paused after too many wrong attempts.` : `${who} entered a wrong ${m.reason === "password" ? "password" : "code"} at "Confirm it's you".`; break;
     case "user.recovery_codes_new": label = "New recovery codes"; sentence = `${who} made new two-step recovery codes.`; break;
     case "user.sessions_revoke": label = "Signed out other devices"; sentence = `${who} signed out of ${n(num(m.count), "other device")}.`; break;
     case "target.update": label = "Target set"; sentence = `${who} set the target for ${member}.`; break;

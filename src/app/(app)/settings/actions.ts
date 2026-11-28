@@ -3,13 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { actionUser, changeOwnPassword, currentSessionHash, PasswordError } from "@/lib/auth";
+import { actionUser, changeOwnPassword, currentSessionHash, PasswordError, requireRecentAuth } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
-import { beginSetup, confirmSetup, disableTwoStep, regenerateRecoveryCodes } from "@/lib/two-step";
+import { beginSetup, confirmIdentity, confirmSetup, disableTwoStep, regenerateRecoveryCodes } from "@/lib/two-step";
 
 const profileSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
@@ -54,19 +54,27 @@ export async function logoutOtherSessionsAction() {
 
 const codeSchema = z.string().trim().min(6, "Enter the 6-digit code").max(20);
 
-/** Two-step sign-in is offered to admins, whose accounts can see full numbers and export data. */
+/**
+ * Two-step sign-in is for admins, whose accounts can see full numbers and export data (required
+ * after a grace period). These two actions keep working once that period is over.
+ */
 export async function startTwoStepSetupAction() {
   return run(async () => {
-    const me = await actionUser(["ADMIN"]);
+    const me = await actionUser(["ADMIN"], { allowTwoStepDue: true });
     return beginSetup(me.id);
   });
 }
 
-export async function confirmTwoStepAction(code: string) {
+const setupSchema = z.object({ password: z.string().min(1, "Enter your password to turn on two-step sign-in").max(200), code: codeSchema });
+
+/** Needs the account password as well as the code, so a stolen session cannot enrol its own phone. */
+export async function confirmTwoStepAction(input: { password: string; code: string }) {
   return run(async () => {
-    const me = await actionUser(["ADMIN"]);
-    const codes = await confirmSetup(me.id, codeSchema.parse(code));
-    await audit(me.id, "user.two_step_on", "user", me.id, { otherSessionsSignedOut: true });
+    const me = await actionUser(["ADMIN"], { allowTwoStepDue: true });
+    const d = setupSchema.parse(input);
+    const codes = await confirmSetup(me.id, d.password, d.code);
+    // alert: shown to the other admins (an account they share the agency with changed how it signs in).
+    await audit(me.id, "user.two_step_on", "user", me.id, { otherSessionsSignedOut: true, alert: true });
     revalidatePath("/settings");
     return codes;
   }, "Two-step sign-in is on. You are signed out on other devices.");
@@ -87,9 +95,21 @@ export async function disableTwoStepAction(form: FormData) {
     const me = await actionUser();
     const d = z.object({ password: z.string().min(1, "Enter your password").max(200), code: codeSchema }).parse(Object.fromEntries(form));
     await disableTwoStep(me.id, d.password, d.code);
-    await audit(me.id, "user.two_step_off", "user", me.id, { self: true });
+    await audit(me.id, "user.two_step_off", "user", me.id, { self: true, ...(me.role === "ADMIN" ? { alert: true } : {}) });
     revalidatePath("/settings");
   }, "Two-step sign-in is off");
+}
+
+const reauthSchema = z.object({ password: z.string().max(200), code: z.string().trim().max(20).optional() });
+
+/**
+ * "Confirm it's you" on its own: opens export, purge and erase on this device for 10 minutes.
+ */
+export async function confirmItsYouAction(input: { password: string; code?: string }) {
+  return run(async () => {
+    const me = await actionUser();
+    await confirmIdentity(me.id, reauthSchema.parse({ password: input.password, code: input.code || undefined }));
+  });
 }
 
 const agencySchema = z.object({
@@ -166,6 +186,7 @@ export async function purgeLeadsAction(days: number) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     const d = purgeSchema.parse({ days });
+    await requireRecentAuth();
     const where = purgeWhere(d.days);
     const result = await db.$transaction(async (tx) => {
       const dnc = await tx.lead.findMany({ where: { ...where, dnc: true }, select: { phoneHash: true } });
@@ -226,6 +247,7 @@ export async function eraseLeadAction(leadId: string, block: boolean) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     const id = z.string().min(1).max(40).parse(leadId);
+    await requireRecentAuth();
     const lead = await db.lead.findUnique({ where: { id }, select: { id: true, phoneHash: true, dnc: true, status: true, _count: { select: { sales: true } } } });
     if (!lead) throw new Error("Customer not found");
     const keep = block || lead.dnc;

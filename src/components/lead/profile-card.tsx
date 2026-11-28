@@ -128,7 +128,7 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Badge tone={LEAD_STATUS_TONE[st] ?? "neutral"}>{LEAD_STATUS_LABEL[st] ?? lead.status}</Badge>
             <ScoreBadge label={lead.scoreLabel} score={lead.score} />
-            {lead.dnc && <Badge tone="danger">DNC</Badge>}
+            {lead.dnc && <Badge tone="danger">Do not call</Badge>}
           </div>
         </div>
         <Button size="icon" variant="ghost" onClick={() => { setConsentTick(lead.consent); setError(null); setEdit(true); }} aria-label="Edit profile"><Pencil className="h-4 w-4" /></Button>

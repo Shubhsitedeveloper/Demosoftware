@@ -62,10 +62,12 @@ async function saleWithReference(reference: string, tx: Prisma.TransactionClient
   return (await salesByReference([reference], tx))[0] ?? null;
 }
 
-type LeadChoice = { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean };
-const leadSelect = { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } } as const;
-const toChoice = (exact: boolean) => (l: { id: string; name: string; phoneLast4: string; assignedTo: { id: string; name: string } | null }): LeadChoice => ({
-  id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact,
+/** `cards`: products the customer already has a sale for (one sale per customer and card, so those cannot be created). */
+type LeadChoice = { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean; cards: string[] };
+const leadSelect = { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } }, sales: { select: { productId: true } } } as const;
+type LeadRow = { id: string; name: string; phoneLast4: string; assignedTo: { id: string; name: string } | null; sales: { productId: string }[] };
+const toChoice = (exact: boolean) => (l: LeadRow): LeadChoice => ({
+  id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact, cards: l.sales.map((s) => s.productId),
 });
 
 export type CreateChoices = {

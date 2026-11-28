@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, sessionRecentlyConfirmed } from "@/lib/auth";
 import { canExport } from "@/lib/access";
 import { db } from "@/lib/db";
 import { leadPhone } from "@/lib/leads";
@@ -22,6 +22,15 @@ export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canExport(user)) return NextResponse.json({ error: "Only an admin can export leads" }, { status: 403 });
+  // Step-up: every full phone number is in this file, so a session alone is not enough. Without a
+  // password confirmation in the last 10 minutes the browser is sent to "Confirm it's you", which
+  // comes back here. (A plain link, so a redirect works; nothing is counted or logged until then.)
+  if (!(await sessionRecentlyConfirmed())) {
+    const url = req.nextUrl.clone();
+    url.pathname = "/settings/confirm";
+    url.search = `?next=${encodeURIComponent(req.nextUrl.pathname + req.nextUrl.search)}`;
+    return NextResponse.redirect(url, 303);
+  }
   if (!(await spendQuota(`export:${user.id}`, 1, 10, 10 * 60_000)).ok) return NextResponse.json({ error: "Too many exports. Please try again later." }, { status: 429 });
 
   const sp = Object.fromEntries(req.nextUrl.searchParams.entries());

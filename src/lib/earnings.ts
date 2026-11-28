@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { monthRange } from "./format";
-import { ledgerBalance, reversedShareFromMeta, type LedgerBalance } from "./sales-core";
+import { ledgerBalance, type LedgerBalance } from "./sales-core";
 
 export type Funnel = {
   calls: number;
@@ -144,36 +144,35 @@ export type PayoutRow = {
   overpaid: number;
   /** Balance left from all earlier months: positive = still unpaid, negative = overpaid then. */
   carried: number;
+  /** Paid for later months, already counted against this month's due. */
+  paidLater: number;
   /** Agent share taken back from this month's approvals after they were recorded (reversed or lowered). Already left out of `share`. */
   reversed: number;
 };
 
 /**
- * Agent share taken back from sales approved in `monthKey`, per user (see
- * `reversedShareFromMeta`). Sale changes record the months they move money in.
+ * Agent share taken back from sales approved in `monthKey`, per user: corrections
+ * (reversed or lowered after they were recorded) net of re-approvals back into that
+ * month. Read from SaleMoneyMove, written in the same transaction as each change.
  */
 export async function reversedInMonth(monthKey: string, userIds: string[]): Promise<Map<string, number>> {
   if (!userIds.length) return new Map();
-  const logs = await db.auditLog.findMany({
-    // the exact JSON written by shareMoves(): {"month":"YYYY-MM","delta":n}
-    where: { entity: "sale", action: { in: ["sale.status", "sale.report"] }, meta: { contains: `{"month":"${monthKey}","delta":` } },
-    select: { meta: true },
-  });
-  const all = reversedShareFromMeta(logs.map((l) => l.meta), monthKey);
-  const ids = new Set(userIds);
-  return new Map([...all].filter(([id]) => ids.has(id)));
+  const rows = await db.saleMoneyMove.groupBy({ by: ["userId"], where: { month: monthKey, userId: { in: userIds } }, _sum: { delta: true } });
+  return new Map(rows.flatMap((r) => ((r._sum.delta ?? 0) < 0 ? [[r.userId, -(r._sum.delta ?? 0)] as const] : [])));
 }
 
 type Tx = Prisma.TransactionClient | typeof db;
 
 /**
- * THE money ledger: one net balance per agent, carry included. Used by the payout
- * sheet, the earnings tile, the Pay dialog, the markPaid guard and every clawback
- * check, so they can never disagree.
+ * THE money ledger: one net balance per agent, as of now. Used by the payout sheet,
+ * the earnings tile, the Pay dialog, the markPaid guard and every clawback check, so
+ * they can never disagree (see `ledgerBalance` for the formula).
  *
- * With a month: `carried` = everything before it, `share` / `paid` = that month.
- * With null: everything up to now (any month), `carried` = 0. Pass the
- * transaction when the result guards a write.
+ * With a month: what is still due for work up to the end of that month, after EVERY
+ * payment recorded so far (for earlier, this or later months). So opening a past month
+ * after a later payment never shows money that payment already covered.
+ * With null: everything up to now (any month), `carried` = 0. Pass the transaction
+ * when the result guards a write.
  */
 export async function ledgerBalances(userIds: string[], month: string | null, tx: Tx = db): Promise<Map<string, LedgerBalance>> {
   const out = new Map<string, LedgerBalance>();
@@ -183,28 +182,26 @@ export async function ledgerBalances(userIds: string[], month: string | null, tx
     tx.sale.groupBy({ by: ["userId"], where: { ...users, status: "APPROVED", ...(decidedAt ? { decidedAt } : {}) }, _sum: { agentPayout: true } });
   const paidSum = (m: Prisma.StringFilter | undefined) =>
     tx.payout.groupBy({ by: ["userId"], where: { ...users, voidedAt: null, ...(m ? { month: m } : {}) }, _sum: { amount: true } });
-  const toMap = <T extends { userId: string; _sum: Record<string, number | null> }>(rows: T[]) =>
-    new Map(rows.map((r) => [r.userId, Object.values(r._sum)[0] ?? 0]));
+  const toMap = (rows: { userId: string; _sum: Record<string, number | null> }[]) => {
+    const m = new Map(rows.map((r) => [r.userId, Object.values(r._sum)[0] ?? 0]));
+    return (id: string) => m.get(id) ?? 0;
+  };
 
-  let carried = new Map<string, number>();
-  let share: Map<string, number>;
-  let paid: Map<string, number>;
   if (month) {
     const { start, end } = monthRange(month);
-    const [eBefore, pBefore, eIn, pIn] = await Promise.all([
-      earnedSum({ lt: start }), paidSum({ lt: month }), earnedSum({ gte: start, lt: end }), paidSum({ equals: month }),
-    ]);
-    const eb = toMap(eBefore);
-    const pb = toMap(pBefore);
-    carried = new Map(userIds.map((id) => [id, (eb.get(id) ?? 0) - (pb.get(id) ?? 0)]));
-    share = toMap(eIn);
-    paid = toMap(pIn);
+    const [eBefore, eIn, eAfter, pBefore, pIn, pAfter] = (
+      await Promise.all([
+        earnedSum({ lt: start }), earnedSum({ gte: start, lt: end }), earnedSum({ gte: end }),
+        paidSum({ lt: month }), paidSum({ equals: month }), paidSum({ gt: month }),
+      ])
+    ).map(toMap);
+    for (const id of userIds) {
+      out.set(id, ledgerBalance({ carried: eBefore(id) - pBefore(id), share: eIn(id), paid: pIn(id), paidLater: pAfter(id), laterShare: eAfter(id) }));
+    }
   } else {
-    const [e, p] = await Promise.all([earnedSum(undefined), paidSum(undefined)]);
-    share = toMap(e);
-    paid = toMap(p);
+    const [e, p] = (await Promise.all([earnedSum(undefined), paidSum(undefined)])).map(toMap);
+    for (const id of userIds) out.set(id, ledgerBalance({ carried: 0, share: e(id), paid: p(id) }));
   }
-  for (const id of userIds) out.set(id, ledgerBalance({ carried: carried.get(id) ?? 0, share: share.get(id) ?? 0, paid: paid.get(id) ?? 0 }));
   return out;
 }
 
@@ -256,11 +253,12 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
         due: direct ? 0 : l.due,
         overpaid: direct ? 0 : l.overpaid,
         carried,
+        paidLater: direct ? 0 : l.paidLater,
         reversed: direct ? 0 : (reversed.get(u.id) ?? 0),
       };
     })
     // admins appear only when they made sales themselves; deactivated users only when the month has data for them
-    .filter((r) => (r.direct ? r.approvals > 0 : r.active || r.approvals > 0 || r.paid > 0 || r.carried !== 0 || r.reversed > 0));
+    .filter((r) => (r.direct ? r.approvals > 0 : r.active || r.approvals > 0 || r.paid > 0 || r.carried !== 0 || r.paidLater > 0 || r.reversed > 0));
 }
 
 export type DayPoint = { key: string; label: string; calls: number; links: number; approvals: number };

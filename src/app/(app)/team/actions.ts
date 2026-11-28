@@ -9,6 +9,8 @@ import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { clearTwoStep, confirmIdentity } from "@/lib/two-step";
 import { ROLES } from "@/lib/constants";
+import { newTwoStepDeadline } from "@/lib/session-core";
+import { dismissSecurityAlerts } from "@/lib/security-alerts";
 import { monthKey } from "@/lib/format";
 
 const userSchema = z.object({
@@ -54,6 +56,11 @@ async function validLeader(leaderId: string | null | undefined, role: string) {
   return leaderId;
 }
 
+/**
+ * Admin rights (adding an admin, promoting or demoting one, deactivating or reactivating one)
+ * need "Confirm it's you": otherwise a stolen session could add a second admin it controls and
+ * use it to take the owner's account over. Every such change is shown to all admins as an alert.
+ */
 export async function createUserAction(form: FormData) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
@@ -63,11 +70,13 @@ export async function createUserAction(form: FormData) {
     if (problem) throw new Error(problem);
     if (await db.user.findUnique({ where: { email: data.email } })) throw new Error("A user with this email already exists");
     const leaderId = await validLeader(data.leaderId, data.role);
+    const isAdmin = data.role === "ADMIN";
+    if (isAdmin) await confirmIdentity(me.id, readReauth(form));
     const u = await db.user.create({
       // The admin knows this password, so the user must choose their own on first sign-in.
-      data: { ...data, leaderId, passwordHash: await hashPassword(password), mustChangePassword: true },
+      data: { ...data, leaderId, passwordHash: await hashPassword(password), mustChangePassword: true, ...(isAdmin ? { twoStepDueAt: newTwoStepDeadline(Date.now()) } : {}) },
     });
-    await audit(me.id, "user.create", "user", u.id, { name: u.name, email: u.email, role: u.role });
+    await audit(me.id, "user.create", "user", u.id, { name: u.name, email: u.email, role: u.role, ...(isAdmin ? { alert: true } : {}) });
     revalidatePath("/team");
     return { id: u.id };
   }, "User created");
@@ -86,12 +95,16 @@ export async function updateUserAction(id: string, form: FormData) {
       if (admins <= 1) throw new Error("You can't change the role of the last admin");
     }
     if (id === me.id && data.role !== "ADMIN") throw new Error("You can't remove your own admin role");
-    // The email is what they sign in with: changing it needs the admin to confirm it's them.
+    // The email is what they sign in with, and admin rights open everything: changing either
+    // needs the admin to confirm it's them.
     const emailChanged = existing.email !== data.email;
-    if (emailChanged) await confirmIdentity(me.id, readReauth(form));
+    const adminChange = (existing.role === "ADMIN") !== (data.role === "ADMIN");
     const leaderId = await validLeader(data.leaderId, data.role);
+    if (emailChanged || adminChange) await confirmIdentity(me.id, readReauth(form));
+    // A new admin gets the usual grace period before two-step sign-in is required.
+    const promoted = adminChange && data.role === "ADMIN";
     await db.$transaction(async (tx) => {
-      await tx.user.update({ where: { id }, data: { ...data, leaderId } });
+      await tx.user.update({ where: { id }, data: { ...data, leaderId, ...(promoted ? { twoStepDueAt: newTwoStepDeadline(Date.now()) } : {}) } });
       // If no longer a team leader, detach members
       if (existing.role === "TEAM_LEADER" && data.role !== "TEAM_LEADER") {
         await tx.user.updateMany({ where: { leaderId: id }, data: { leaderId: null } });
@@ -101,9 +114,9 @@ export async function updateUserAction(id: string, form: FormData) {
       Object.entries(data).filter(([k, v]) => (existing as Record<string, unknown>)[k] !== v),
     );
     await audit(me.id, "user.update", "user", id, { name: existing.name, ...changed });
-    if (existing.role !== data.role) await audit(me.id, "user.role_change", "user", id, { name: existing.name, from: existing.role, to: data.role });
+    if (existing.role !== data.role) await audit(me.id, "user.role_change", "user", id, { name: existing.name, from: existing.role, to: data.role, ...(adminChange ? { alert: true } : {}) });
     if (existing.payoutShare !== data.payoutShare) await audit(me.id, "user.share_change", "user", id, { name: existing.name, from: existing.payoutShare, to: data.payoutShare });
-    if (emailChanged) await audit(me.id, "user.email_change", "user", id, { name: existing.name, from: existing.email, to: data.email });
+    if (emailChanged) await audit(me.id, "user.email_change", "user", id, { name: existing.name, from: existing.email, to: data.email, ...(existing.role === "ADMIN" ? { alert: true } : {}) });
     // A role or sign-in email change must take effect at once: sign the user out everywhere
     // (except this browser when admins change their own email).
     if (existing.role !== data.role || emailChanged) {
@@ -120,15 +133,19 @@ const OPEN_STATUSES = ["NEW", "CALLED", "INTERESTED", "LINK_SENT", "APPLIED"];
  * Deactivate / reactivate a user. When deactivating, their open leads must go
  * somewhere: another active agent (`reassignTo` = user id) or the unassigned pool ("POOL").
  */
-export async function setActiveAction(id: string, active: boolean, reassignTo?: string | null) {
+export async function setActiveAction(id: string, active: boolean, reassignTo?: string | null, auth?: Reauth) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     if (id === me.id && !active) throw new Error("You can't deactivate your own account");
     const u = await db.user.findUnique({ where: { id } });
     if (!u) throw new Error("User not found");
+    const isAdmin = u.role === "ADMIN";
+    const confirmAdmin = () => (isAdmin && u.active !== active ? confirmIdentity(me.id, reauthSchema.parse(auth ?? { password: "" })) : Promise.resolve());
+    const alert = isAdmin ? { alert: true } : {};
     if (active) {
+      await confirmAdmin();
       await db.user.update({ where: { id }, data: { active: true } });
-      await audit(me.id, "user.reactivate", "user", id, { name: u.name, email: u.email });
+      await audit(me.id, "user.reactivate", "user", id, { name: u.name, email: u.email, ...alert });
       revalidatePath("/team");
       return;
     }
@@ -149,6 +166,8 @@ export async function setActiveAction(id: string, active: boolean, reassignTo?: 
         toName = to.name;
       }
     }
+    // Checked last, so a mistake above does not use up the one-time code.
+    await confirmAdmin();
     const moved = await db.$transaction(async (tx) => {
       const ids = open > 0 ? (await tx.lead.findMany({ where: openWhere, select: { id: true } })).map((l) => l.id) : [];
       const res = ids.length ? await tx.lead.updateMany({ where: { id: { in: ids } }, data: { assignedToId: toId } }) : { count: 0 };
@@ -160,7 +179,7 @@ export async function setActiveAction(id: string, active: boolean, reassignTo?: 
       if (u.role === "TEAM_LEADER") await tx.user.updateMany({ where: { leaderId: id }, data: { leaderId: null } });
       return res.count;
     });
-    await audit(me.id, "user.deactivate", "user", id, { name: u.name, email: u.email, leadsMoved: moved, movedTo: toName });
+    await audit(me.id, "user.deactivate", "user", id, { name: u.name, email: u.email, leadsMoved: moved, movedTo: toName, ...alert });
     revalidatePath("/team");
     revalidatePath("/leads");
   }, active ? "User reactivated" : "User deactivated");
@@ -185,7 +204,7 @@ export async function resetPasswordAction(id: string, password: string, auth: Re
       db.session.deleteMany({ where: { userId: id } }),
       db.loginChallenge.deleteMany({ where: { userId: id } }),
     ]);
-    await audit(me.id, "user.password_reset", "user", id, { name: u.name, email: u.email });
+    await audit(me.id, "user.password_reset", "user", id, { name: u.name, email: u.email, ...(u.role === "ADMIN" ? { alert: true } : {}) });
     revalidatePath("/team");
   }, "Password reset. The user is signed out on all devices.");
 }
@@ -194,12 +213,12 @@ export async function resetTwoStepAction(id: string, auth: Reauth) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     if (id === me.id) throw new Error("Turn off your own two-step sign-in from Settings");
-    const u = await db.user.findUnique({ where: { id }, select: { name: true, email: true, totpEnabledAt: true } });
+    const u = await db.user.findUnique({ where: { id }, select: { name: true, email: true, role: true, totpEnabledAt: true } });
     if (!u) throw new Error("User not found");
     if (!u.totpEnabledAt) throw new Error("Two-step sign-in is already off for this user");
     await confirmIdentity(me.id, reauthSchema.parse(auth));
     await clearTwoStep(id, { signOut: true });
-    await audit(me.id, "user.two_step_off", "user", id, { name: u.name, email: u.email });
+    await audit(me.id, "user.two_step_off", "user", id, { name: u.name, email: u.email, ...(u.role === "ADMIN" ? { alert: true } : {}) });
     revalidatePath("/team");
   }, "Two-step sign-in turned off. The user is signed out on all devices.");
 }
@@ -228,4 +247,13 @@ export async function updateTargetAction(userId: string, form: FormData) {
     await audit(me.id, "target.update", "user", userId, { name: target.name, month, ...data });
     revalidatePath("/team");
   }, "Target saved");
+}
+
+/** Hides the security alerts shown to this admin until something new happens. */
+export async function dismissSecurityAlertsAction() {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"]);
+    await dismissSecurityAlerts(me.id);
+    revalidatePath("/", "layout");
+  });
 }

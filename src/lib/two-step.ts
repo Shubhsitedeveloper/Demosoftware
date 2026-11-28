@@ -3,7 +3,8 @@ import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { blindIndex, decrypt, encrypt, randomToken, sha256 } from "./crypto";
-import { currentSessionHash, secureCookie } from "./auth";
+import { currentSessionHash, markSessionConfirmed, secureCookie } from "./auth";
+import { audit } from "./audit";
 import { failureAudit, minutesText } from "./attempts";
 import { challengeCookieName, HOST_CHALLENGE_COOKIE, LEGACY_CHALLENGE_COOKIE, readChallengeToken as readToken, safeNextPath } from "./session-core";
 import { throttleClear, throttleTake } from "./throttle";
@@ -174,25 +175,41 @@ export async function beginSetup(userId: string): Promise<TwoStepSetup> {
   return { secret, uri, qr: qrPath(uri) };
 }
 
-/** Takes one attempt atomically (before anything is checked) and refuses when over the limit. */
-async function takeAttempt(key: string) {
+/**
+ * Takes one attempt atomically (before anything is checked) and refuses when over the limit.
+ * Returns `fail`, which writes a wrong attempt to the audit log (only the first in the window and
+ * the one that crosses the limit, like sign-in failures) and then throws the message.
+ */
+async function takeAttempt(key: string, userId: string, auditAction: string) {
   const gate = await throttleTake(key, MAX_MANAGE_TRIES, WINDOW_MS);
-  if (!gate.ok) throw new Error(`Too many wrong attempts. Try again in ${minutesText(gate.retryAfter)}.`);
+  const counted = failureAudit([{ count: gate.count, limit: MAX_MANAGE_TRIES }]);
+  if (!gate.ok) {
+    if (counted.log) await audit(userId, auditAction, "user", userId, { throttled: true });
+    throw new Error(`Too many wrong attempts. Try again in ${minutesText(gate.retryAfter)}.`);
+  }
+  return async (message: string, reason: "password" | "code"): Promise<never> => {
+    if (counted.log) await audit(userId, auditAction, "user", userId, { reason });
+    throw new Error(message);
+  };
 }
 
 /**
- * Step 2: the code from the app turns it on. Returns the recovery codes, shown once.
- * Every other session is signed out, so a session opened before (perhaps with a stolen
- * password) does not stay in without a code.
+ * Step 2: the account password and the code from the app turn it on. Returns the recovery
+ * codes, shown once. The password is required so that a stolen or unattended session cannot
+ * enrol its own phone and lock the owner out. Every other session is signed out, so a session
+ * opened before (perhaps with a stolen password) does not stay in without a code.
+ * Wrong passwords and codes are written to the audit log (first and limit-crossing only).
  */
-export async function confirmSetup(userId: string, code: string): Promise<string[]> {
+export async function confirmSetup(userId: string, password: string, code: string): Promise<string[]> {
+  if (!password) throw new Error("Enter your password to turn on two-step sign-in");
   const key = `totpsetup:${userId}`;
-  await takeAttempt(key);
-  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { totpPendingEnc: true, totpEnabledAt: true } });
+  const fail = await takeAttempt(key, userId, "user.two_step_setup_failed");
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true, totpPendingEnc: true, totpEnabledAt: true } });
   if (u.totpEnabledAt) throw new Error("Two-step sign-in is already on");
   if (!u.totpPendingEnc) throw new Error("Start the setup again");
+  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) return fail("Your password is incorrect", "password");
   const step = verifyTotp(secretOf(u.totpPendingEnc), code, Date.now());
-  if (step === null) throw new Error("That code is not right. Check that you added the key correctly and that the time on your phone is correct.");
+  if (step === null) return fail("That code is not right. Check that you added the key correctly and that the time on your phone is correct.", "code");
   await throttleClear(key);
   const codes = generateRecoveryCodes();
   const keep = await currentSessionHash();
@@ -204,6 +221,7 @@ export async function confirmSetup(userId: string, code: string): Promise<string
         totpPendingEnc: null,
         totpEnabledAt: new Date(),
         totpLastStep: step,
+        twoStepDueAt: null,
         recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))),
       },
     }),
@@ -218,32 +236,36 @@ const twoStepSelect = { id: true, passwordHash: true, totpSecretEnc: true, totpL
 /** New recovery codes replace all old ones. Needs a current code from the app (or a recovery code). */
 export async function regenerateRecoveryCodes(userId: string, code: string): Promise<string[]> {
   const key = `totpmanage:${userId}`;
-  await takeAttempt(key);
+  const fail = await takeAttempt(key, userId, "user.two_step_manage_failed");
   const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: twoStepSelect });
   if (!u.totpSecretEnc) throw new Error("Two-step sign-in is not on");
-  if (!(await acceptCode(u, code))) throw new Error("That code is not right");
+  if (!(await acceptCode(u, code))) return fail("That code is not right", "code");
   await throttleClear(key);
   const codes = generateRecoveryCodes();
   await db.user.update({ where: { id: userId }, data: { recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))) } });
   return codes;
 }
 
-/** Turning it off needs both the password and a code, so a stolen session alone cannot do it. */
+/**
+ * Turning it off needs both the password and a code, so a stolen session alone cannot do it.
+ * For an admin it is required, so turning it off (to move to a new phone) asks them to set it up again at once.
+ */
 export async function disableTwoStep(userId: string, password: string, code: string): Promise<void> {
   const key = `totpmanage:${userId}`;
-  await takeAttempt(key);
+  const fail = await takeAttempt(key, userId, "user.two_step_manage_failed");
   const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: twoStepSelect });
-  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) throw new Error("Password is incorrect");
+  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) return fail("Password is incorrect", "password");
   if (!u.totpSecretEnc) throw new Error("Two-step sign-in is not on");
-  if (!(await acceptCode(u, code))) throw new Error("That code is not right");
+  if (!(await acceptCode(u, code))) return fail("That code is not right", "code");
   await throttleClear(key);
-  await clearTwoStep(userId);
+  await clearTwoStepWith(db, userId, { dueAt: new Date() });
 }
 
 /**
- * "Confirm it's you" before changing sign-in details (password, two-step, email) of an account:
- * the signed-in user's own password, plus a code from their app when they use two-step sign-in.
- * A stolen or unattended session alone is then not enough.
+ * "Confirm it's you" before changing sign-in details or admin rights of an account, and before
+ * export, purge and erase: the signed-in user's own password, plus a code from their app when
+ * they use two-step sign-in. A stolen or unattended session alone is then not enough.
+ * On success this session counts as recently confirmed for a few minutes.
  */
 export async function confirmIdentity(userId: string, input: { password: string; code?: string }): Promise<void> {
   if (!input.password) throw new Error("Enter your own password to confirm it's you");
@@ -251,10 +273,11 @@ export async function confirmIdentity(userId: string, input: { password: string;
   const code = (input.code ?? "").trim();
   if (u.totpSecretEnc && !code) throw new Error("Enter the code from your authenticator app to confirm it's you");
   const key = `reauth:${userId}`;
-  await takeAttempt(key);
-  if (!(await bcrypt.compare(input.password, u.passwordHash).catch(() => false))) throw new Error("Your password is incorrect");
-  if (u.totpSecretEnc && !(await acceptCode(u, code))) throw new Error("That code is not right");
+  const fail = await takeAttempt(key, userId, "user.reauth_failed");
+  if (!(await bcrypt.compare(input.password, u.passwordHash).catch(() => false))) return fail("Your password is incorrect", "password");
+  if (u.totpSecretEnc && !(await acceptCode(u, code))) return fail("That code is not right", "code");
   await throttleClear(key);
+  await markSessionConfirmed();
 }
 
 /**

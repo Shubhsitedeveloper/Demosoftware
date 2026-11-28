@@ -145,7 +145,7 @@ export function ReportImport() {
             <span className="grid h-11 w-11 place-items-center rounded-xl bg-primary-soft text-primary">
               {fileName ? <FileSpreadsheet className="h-5 w-5" /> : <Upload className="h-5 w-5" />}
             </span>
-            <span className="font-medium">{fileName || "Drop a CSV file here or click to browse"}</span>
+            <span className="font-medium">{fileName || "Tap to choose a CSV file (or drop it here)"}</span>
             <span className="text-xs text-fg-subtle">{fileName ? `${formatNum(data.length)} rows found` : ".csv · up to 5 MB · up to 5,000 rows"}</span>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
@@ -311,8 +311,32 @@ export function ReportImport() {
 
             {preview.unmatched.length > 0 && (
               <div>
-                <h3 className="mb-2 text-sm font-semibold text-danger">Not matched (not changed)</h3>
-                <div className="overflow-hidden rounded-xl border border-border">
+                <h3 className="mb-1 text-sm font-semibold text-danger">Not matched (not changed)</h3>
+                <p className="mb-2 text-sm text-fg-muted">These rows have no sale in the CRM. Press Create sale to add one from the row.</p>
+                {/* Phones: one card per row, so Create sale is always in view (no sideways scrolling). */}
+                <ul className="space-y-2 sm:hidden" aria-label="Rows not matched">
+                  {preview.unmatched.slice(0, 200).map((u) => (
+                    <li key={u.row} className="rounded-xl border border-border p-3 text-sm">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-medium">Row {u.row}{u.status ? <span className="font-normal text-fg-muted"> · {u.status}</span> : null}</p>
+                          <p className="mt-0.5 break-all text-fg-muted">
+                            {u.reference ? <span className="font-mono text-xs">{u.reference}</span> : "No reference"}
+                            {u.phoneLast4 ? <span className="tnum"> · XXXXXX{u.phoneLast4}</span> : null}
+                          </p>
+                        </div>
+                        {created[u.row] && <Badge tone="success">Sale created</Badge>}
+                      </div>
+                      <p className="mt-1 text-fg-muted">{u.reason}</p>
+                      {!created[u.row] && u.creatable && (
+                        <Button className="mt-2 w-full" variant="outline" onClick={() => setCreating(u.row)} disabled={pending}>
+                          <Plus className="h-4 w-4" aria-hidden /> Create sale
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <div className="hidden overflow-hidden rounded-xl border border-border sm:block">
                   <Table>
                     <thead className="bg-surface-2"><tr><th scope="col">Row</th><th scope="col">Reference</th><th scope="col">Mobile</th><th scope="col">Status in file</th><th scope="col">Reason</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
                     <tbody>
@@ -338,6 +362,7 @@ export function ReportImport() {
                   </Table>
                   {preview.unmatched.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-muted">Showing the first 200 of {formatNum(preview.unmatched.length)} rows.</p>}
                 </div>
+                {preview.unmatched.length > 200 && <p className="mt-2 text-xs text-fg-muted sm:hidden">Showing the first 200 of {formatNum(preview.unmatched.length)} rows.</p>}
               </div>
             )}
           </CardBody>

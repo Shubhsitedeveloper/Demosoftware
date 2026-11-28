@@ -29,6 +29,21 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
   const [pending, start] = useTransition();
   const handled = useRef<string[]>([]);
   const busy = useRef(false);
+  // After "Call" opens the phone app, coming back to this tab jumps straight to "How did the call go?".
+  const calledId = useRef<string | null>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const [justCalled, setJustCalled] = useState(false);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || !calledId.current || calledId.current !== lead?.id) return;
+      calledId.current = null;
+      setJustCalled(true);
+      logRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [lead?.id]);
+  const markCalled = () => { if (lead) calledId.current = lead.id; };
 
   const advance = useCallback(
     async (input: Parameters<typeof saveAndNextAction>[0], skipId?: string) => {
@@ -43,6 +58,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
         else if (current) handled.current.push(current);
         if (input) { setDone((d) => d + 1); toast.success(r.data.next ? "Saved. Next lead loaded." : "Saved."); }
         setLead(r.data.next);
+        setJustCalled(false);
         setProgress(r.data.progress);
         window.scrollTo({ top: 0, behavior: "smooth" });
         return true;
@@ -81,8 +97,13 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
             <EmptyState
               icon={PartyPopper}
               title="Queue cleared. Well done."
-              description={skipped.length ? `You skipped ${plural(skipped.length, "lead")}. Refresh the page to bring them back.` : "No leads to call right now. New leads will appear here as they arrive."}
-              action={<Link href="/leads" className={buttonClass("outline")}>View all leads</Link>}
+              description={skipped.length ? `You skipped ${plural(skipped.length, "lead")}. Refresh the page to bring them back.` : "No leads to call right now. New leads appear here as soon as they are assigned to you. You can also add a lead yourself."}
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Link href="/followups?tab=upcoming" className={buttonClass("outline")}>Upcoming follow-ups</Link>
+                  <Link href="/leads/new" className={buttonClass("outline")}>Add a lead</Link>
+                </div>
+              }
             />
           </Card>
         ) : (
@@ -130,7 +151,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
               <div className="border-t border-border bg-surface-2/50 p-4">
                 {lead.consent ? (
                   <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2">
-                    <a href={`/api/leads/${lead.id}/dial?via=tel`} className={buttonClass("success", "lg", "w-full")}>
+                    <a href={`/api/leads/${lead.id}/dial?via=tel`} onClick={markCalled} className={buttonClass("success", "lg", "w-full")}>
                       <Phone className="h-4 w-4" aria-hidden /> Call <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[10px] opacity-70 lg:inline">C</kbd>
                     </a>
                     <a href={`/api/leads/${lead.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "lg", "w-full")}>
@@ -201,8 +222,10 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
               </Card>
             )}
 
+            <div ref={logRef} className="scroll-mt-4">
             <Card>
               <CardBody className="pt-5">
+                <h2 className={`mb-3 text-base font-semibold ${justCalled ? "text-primary" : ""}`}>How did the call go?</h2>
                 <LogCallForm
                   leadId={lead.id}
                   status={lead.status}
@@ -214,6 +237,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
                 />
               </CardBody>
             </Card>
+            </div>
           </div>
         )}
       </div>

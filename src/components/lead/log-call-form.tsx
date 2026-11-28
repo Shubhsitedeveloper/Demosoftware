@@ -181,7 +181,7 @@ export function LogCallForm({
         <div className="mb-2 flex items-center justify-between gap-2">
           <label htmlFor={`note-${leadId}`} className="text-[13px] font-medium">Note</label>
           <Button type="button" size="sm" variant="ghost" onClick={cleanNote} loading={aiPending} disabled={note.trim().length < 3} className="text-accent hover:bg-accent-soft hover:text-accent">
-            {!aiPending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "Clean up with AI" : "Smart fill"}
+            {!aiPending && <Sparkles className="h-3.5 w-3.5" />} {aiOn ? "Clean up with AI" : "Fill from note"}
           </Button>
         </div>
         <Textarea
@@ -254,7 +254,7 @@ export function LogCallForm({
       </div>
 
       <div>
-        <label htmlFor={`status-${leadId}`} className="mb-1.5 block text-[13px] font-medium">Status</label>
+        <label htmlFor={`status-${leadId}`} className="mb-1.5 block text-[13px] font-medium">Lead status</label>
         {derived && statusOptions.length === 0 ? (
           <p id={`status-${leadId}`} className="rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] text-fg-muted">
             <b className="font-medium text-fg">{LEAD_STATUS_LABEL[status as LeadStatus] ?? status}</b> · follows the customer&apos;s application

@@ -43,3 +43,36 @@ export function readChallengeToken(get: (name: string) => string | undefined, se
 export function safeNextPath(next: string | null | undefined, fallback = "/dashboard"): string {
   return next && /^\/(?![/\\])/.test(next) && !/[\\\x00-\x1f]/.test(next) ? next : fallback;
 }
+
+// ---------- Two-step sign-in for admins, and "Confirm it's you" ----------
+
+/** Days an admin may use the app before two-step sign-in is required. */
+export const TWO_STEP_GRACE_DAYS = 7;
+/** How long one "Confirm it's you" (or a fresh sign-in) unlocks export, purge and erase. */
+export const REAUTH_WINDOW_MS = 10 * 60_000;
+/** The exact error a gated action returns when "Confirm it's you" is needed first. Clients match on it. */
+export const REAUTH_REQUIRED = "For your safety, confirm it's you first.";
+
+type TwoStepPolicyUser = { role: string; totpEnabledAt: Date | null; twoStepDueAt: Date | null; createdAt: Date };
+
+/** When this account must have two-step sign-in, or null when it is not required (not an admin, or already on). */
+export function twoStepDeadline(u: TwoStepPolicyUser): Date | null {
+  if (u.role !== "ADMIN" || u.totpEnabledAt) return null;
+  return u.twoStepDueAt ?? new Date(u.createdAt.getTime() + TWO_STEP_GRACE_DAYS * 86_400_000);
+}
+
+/** Past the grace period: the app is closed (except setting up two-step) until it is turned on. TWO_STEP_REQUIRED="false" switches this off. */
+export function twoStepOverdue(deadline: Date | null, now: number, env: { TWO_STEP_REQUIRED?: string } = {}): boolean {
+  if (env.TWO_STEP_REQUIRED === "false") return false;
+  return !!deadline && deadline.getTime() <= now;
+}
+
+/** A new grace period starting now (an account just became admin, or its two-step was reset by someone else). */
+export function newTwoStepDeadline(now: number): Date {
+  return new Date(now + TWO_STEP_GRACE_DAYS * 86_400_000);
+}
+
+/** Whether a session confirmed its password recently enough for export, purge and erase. */
+export function recentlyConfirmed(reauthAt: Date | null | undefined, now: number): boolean {
+  return !!reauthAt && now - reauthAt.getTime() < REAUTH_WINDOW_MS && reauthAt.getTime() <= now + 60_000;
+}

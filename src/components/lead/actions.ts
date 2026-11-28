@@ -14,7 +14,7 @@ import { redact } from "@/lib/redact";
 import { clampScore, clearsDueFollowUp, DUPLICATE_CALL_WINDOW_MS, followUpProblem, manualStatusProblem, scoreLabelFor, autoRetryAt } from "@/lib/lead-rules";
 import { ruleNote } from "@/lib/notes-core";
 import { nextSaleState } from "@/lib/sales-core";
-import { moveOpenSales, syncLeadStatus } from "@/lib/sales";
+import { isReferenceClash, moveOpenSales, syncLeadStatus } from "@/lib/sales";
 import { dialTarget } from "@/lib/dial";
 import { normRef } from "@/lib/gromo-report";
 import { aiGuard } from "@/lib/ai-guard";
@@ -499,6 +499,8 @@ const appliedSchema = z.object({
   reference: z.string().trim().max(60).regex(/^[\w\-/. ]*$/, "Reference can contain only letters, numbers, - / .").optional().default(""),
 });
 
+const REF_TAKEN = "This GroMo reference is already saved on another application. Check the number and try again.";
+
 export async function markAppliedAction(raw: z.input<typeof appliedSchema>) {
   return run(async () => {
     const user = await actionUser();
@@ -516,10 +518,11 @@ export async function markAppliedAction(raw: z.input<typeof appliedSchema>) {
     const reference = normRef(input.reference) || null;
     if (reference) {
       // A GroMo reference identifies exactly one application: it can never be claimed twice.
-      const taken = await db.sale.findFirst({ where: { reference: { equals: reference, mode: "insensitive" }, NOT: { id: sale.id } }, select: { id: true } });
-      if (taken) throw new Error("This GroMo reference is already saved on another application. Check the number and try again.");
+      const taken = await db.sale.findFirst({ where: { referenceKey: reference, NOT: { id: sale.id } }, select: { id: true } });
+      if (taken) throw new Error(REF_TAKEN);
     }
     const next = nextSaleState(sale, "APPLIED", { commission: sale.product.commission, sharePercent: sale.user.payoutShare });
+    // The unique reference key decides a race between two people saving the same reference.
     await db.$transaction(async (tx) => {
       const done = await tx.sale.updateMany({
         where: { id: sale.id, status: "LINK_SENT" },
@@ -530,6 +533,8 @@ export async function markAppliedAction(raw: z.input<typeof appliedSchema>) {
         data: { leadId: sale.leadId, userId: user.id, type: "STATUS", note: `${lead.status} → APPLIED` },
       });
       await syncLeadStatus(sale.leadId, tx);
+    }).catch((e) => {
+      throw isReferenceClash(e) ? new Error(REF_TAKEN) : e;
     });
     await rescoreLead(sale.leadId);
     await audit(user.id, "sale.applied", "sale", sale.id, { lead: sale.leadId, reference: reference && !sale.reference ? reference : undefined });

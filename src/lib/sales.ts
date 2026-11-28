@@ -1,7 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { deriveLeadStatus, istMonthKey, lastApprovalFromMeta } from "./sales-core";
+import { deriveLeadStatus, istMonthKey } from "./sales-core";
 import { CLOSED_LEAD_STATUSES } from "./constants";
 import { normRef } from "./gromo-report";
 
@@ -25,32 +25,6 @@ export async function syncLeadStatus(leadId: string, tx: Tx = db): Promise<void>
 /** IST month key (YYYY-MM) of a date. */
 export const monthKeyOf = istMonthKey;
 
-export type LastApproval = { earning: number | null; decidedAt: Date | null };
-
-/**
- * What each sale looked like when it was last approved, before a reversal: the
- * GroMo payout it had (so re-approving restores the real amount instead of the
- * card's default commission) and its earliest approval date (so the earning goes
- * back to the month it was first counted in). One query for any number of sales.
- */
-export async function lastApprovals(saleIds: string[], tx: Tx = db): Promise<Map<string, LastApproval>> {
-  const out = new Map<string, LastApproval>();
-  if (!saleIds.length) return out;
-  const logs = await tx.auditLog.findMany({
-    where: { entity: "sale", entityId: { in: saleIds }, action: { in: ["sale.status", "sale.report", "sale.report_create"] } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { entityId: true, meta: true },
-  });
-  const by = new Map<string, (string | null)[]>();
-  for (const l of logs) if (l.entityId) by.set(l.entityId, [...(by.get(l.entityId) ?? []), l.meta]);
-  for (const [id, metas] of by) out.set(id, lastApprovalFromMeta(metas));
-  return out;
-}
-
-export async function lastApproval(saleId: string, tx: Tx = db): Promise<LastApproval> {
-  return (await lastApprovals([saleId], tx)).get(saleId) ?? { earning: null, decidedAt: null };
-}
-
 /**
  * Open applications (Link Sent / Applied) follow the lead to its new owner, so the
  * agent who finishes the sale is the one who sees it and is paid for it. Decided
@@ -72,14 +46,43 @@ export async function moveOpenSales(leadIds: string[], toUserId: string | null, 
 
 /**
  * Sales holding any of these GroMo references, compared in one spelling (upper
- * case, no spaces) on both sides, so a reference typed "grm 123" years ago still
- * clashes with "GRM123". New references are always written in that spelling.
+ * case, no spaces) on both sides: `referenceKey` is kept by a database trigger and
+ * is unique, so this is an index lookup and a reference can belong to one sale only.
  */
 export async function salesByReference(refs: string[], tx: Tx = db): Promise<{ id: string; ref: string }[]> {
   const want = [...new Set(refs.map(normRef).filter(Boolean))];
   if (!want.length) return [];
-  return tx.$queryRaw<{ id: string; ref: string }[]>(
-    Prisma.sql`SELECT "id", upper(regexp_replace("reference", '\\s+', '', 'g')) AS "ref" FROM "Sale"
-      WHERE "reference" IS NOT NULL AND upper(regexp_replace("reference", '\\s+', '', 'g')) = ANY(${want}::text[])`,
-  );
+  const rows = await tx.sale.findMany({ where: { referenceKey: { in: want } }, select: { id: true, referenceKey: true } });
+  return rows.map((r) => ({ id: r.id, ref: r.referenceKey! }));
+}
+
+/** A P2002 on the unique reference key: the reference was saved on another sale at the same moment. */
+export function isReferenceClash(e: unknown): boolean {
+  if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== "P2002") return false;
+  const target = (e.meta as { target?: unknown } | undefined)?.target;
+  return Array.isArray(target) ? target.includes("referenceKey") : String(target ?? "").includes("referenceKey");
+}
+
+/**
+ * syncLeadStatus for many leads in one statement (the report import). The same rule
+ * as deriveLeadStatus: the best of the lead's sales wins; a closed status clears the
+ * follow-up. Leads without sales keep their status.
+ */
+export async function syncLeadStatuses(leadIds: string[], tx: Tx = db): Promise<void> {
+  const ids = [...new Set(leadIds)];
+  if (!ids.length) return;
+  await tx.$executeRaw`
+    UPDATE "Lead" l SET
+      "status" = d."derived",
+      "nextFollowUpAt" = CASE WHEN d."derived" = ANY(${CLOSED_LEAD_STATUSES as string[]}::text[]) THEN NULL ELSE l."nextFollowUpAt" END,
+      "updatedAt" = (now() AT TIME ZONE 'UTC')
+    FROM (
+      SELECT "leadId",
+        CASE WHEN bool_or("status" = 'APPROVED') THEN 'APPROVED'
+             WHEN bool_or("status" = 'APPLIED') THEN 'APPLIED'
+             WHEN bool_or("status" = 'LINK_SENT') THEN 'LINK_SENT'
+             ELSE 'REJECTED' END AS "derived"
+      FROM "Sale" WHERE "leadId" = ANY(${ids}::text[]) GROUP BY "leadId"
+    ) d
+    WHERE l."id" = d."leadId" AND l."status" IS DISTINCT FROM d."derived"`;
 }

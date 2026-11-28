@@ -2,14 +2,22 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { Check, Copy, Download, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check, Copy, Download, ExternalLink, KeyRound, ShieldCheck, ShieldOff } from "lucide-react";
+import { Button, buttonClass } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input } from "@/components/ui/input";
 import { formatDate, plural } from "@/lib/format";
 import { confirmTwoStepAction, disableTwoStepAction, newRecoveryCodesAction, startTwoStepSetupAction } from "./actions";
 
-type Props = { enabled: boolean; enabledAt: string | null; recoveryCodesLeft: number };
+type Props = {
+  enabled: boolean;
+  enabledAt: string | null;
+  recoveryCodesLeft: number;
+  /** Admins: the date two-step sign-in becomes required (ISO), while it is off. */
+  dueAt?: string | null;
+  /** Called after "I have saved them" (the required-setup page uses it to open the app). */
+  onFinished?: () => void;
+};
 
 async function copy(text: string, what: string) {
   try {
@@ -54,15 +62,21 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
   );
 }
 
-function Setup({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
+function Setup({ onEnabled, dueAt }: { onEnabled: (codes: string[]) => void; dueAt?: string | null }) {
   const [setup, setSetup] = useState<{ secret: string; uri: string; qr: { size: number; path: string } } | null>(null);
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [pending, start] = useTransition();
 
   if (!setup) {
     return (
       <div className="space-y-3">
         <p className="text-sm text-fg-muted">Your admin account can see full phone numbers and export data. With two-step sign-in, a stolen password alone is not enough to get in.</p>
+        {dueAt && (
+          <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning" suppressHydrationWarning>
+            Admin accounts need it from <b>{formatDate(dueAt)}</b>. It takes about 2 minutes with a free app on your phone.
+          </p>
+        )}
         <div className="flex justify-end">
           <Button
             loading={pending}
@@ -84,7 +98,7 @@ function Setup({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
     <form
       className="space-y-4"
       action={() => start(async () => {
-        const res = await confirmTwoStepAction(code);
+        const res = await confirmTwoStepAction({ password, code });
         if (res.ok) {
           toast.success(res.message);
           onEnabled(res.data);
@@ -110,29 +124,38 @@ function Setup({ onEnabled }: { onEnabled: (codes: string[]) => void }) {
             <code className="rounded-lg bg-surface-2 px-3 py-2 font-mono text-[15px] tracking-wider break-all select-all">{grouped}</code>
             <CopyButton text={setup.secret} what="Setup key" />
           </div>
+          {/* Setting up on the same phone (the QR code cannot be scanned from its own screen): Android
+              and iOS open the authenticator app from an otpauth:// link. */}
+          <p className="text-fg-muted">On this phone? Tap the button to add the account to your authenticator app.</p>
+          <a href={setup.uri} className={buttonClass("outline", "md")}>
+            <ExternalLink className="h-4 w-4" aria-hidden /> Open in authenticator app
+          </a>
           <details className="text-fg-muted">
-            <summary className="cursor-pointer py-3 text-[13px]">Or use a setup link</summary>
+            <summary className="cursor-pointer py-3 text-[13px]">Or copy the setup link</summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 rounded-lg bg-surface-2 px-3 py-2 font-mono text-xs break-all select-all">{setup.uri}</code>
               <CopyButton text={setup.uri} what="Setup link" />
             </div>
           </details>
         </li>
-        <li>
+        <li className="space-y-3">
           <Field label="Enter the 6-digit code the app shows" htmlFor="ts-code">
             <Input id="ts-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required className="max-w-40 tnum tracking-widest" placeholder="123456" />
+          </Field>
+          <Field label="Your password" htmlFor="ts-setup-pw" hint="To confirm it's you before your sign-in changes">
+            <Input id="ts-setup-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className="max-w-72" />
           </Field>
         </li>
       </ol>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" onClick={() => setSetup(null)}>Cancel</Button>
-        <Button type="submit" loading={pending} disabled={code.replace(/\s/g, "").length !== 6}>Turn on</Button>
+        <Button type="submit" loading={pending} disabled={code.replace(/\s/g, "").length !== 6 || !password}>Turn on</Button>
       </div>
     </form>
   );
 }
 
-function Manage({ enabledAt, recoveryCodesLeft, onCodes }: { enabledAt: string | null; recoveryCodesLeft: number; onCodes: (codes: string[]) => void }) {
+function Manage({ enabledAt, recoveryCodesLeft, onCodes, required }: { enabledAt: string | null; recoveryCodesLeft: number; onCodes: (codes: string[]) => void; required: boolean }) {
   const [mode, setMode] = useState<"idle" | "codes" | "off">("idle");
   const [code, setCode] = useState("");
   const [pending, start] = useTransition();
@@ -178,6 +201,7 @@ function Manage({ enabledAt, recoveryCodesLeft, onCodes }: { enabledAt: string |
             if (res.ok) { toast.success(res.message); close(); } else toast.error(res.error);
           })}
         >
+          {required && <p className="text-sm text-fg-muted">Admin accounts need two-step sign-in, so you will be asked to set it up again straight away, for example on your new phone.</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Password" htmlFor="ts-pw"><Input id="ts-pw" name="password" type="password" autoComplete="current-password" required /></Field>
             <Field label="Code from your app or a recovery code" htmlFor="ts-off-code"><Input id="ts-off-code" name="code" autoComplete="one-time-code" maxLength={20} required className="tnum tracking-widest" /></Field>
@@ -192,8 +216,8 @@ function Manage({ enabledAt, recoveryCodesLeft, onCodes }: { enabledAt: string |
   );
 }
 
-export function TwoStepCard({ enabled, enabledAt, recoveryCodesLeft }: Props) {
+export function TwoStepCard({ enabled, enabledAt, recoveryCodesLeft, dueAt, onFinished, required = false }: Props & { required?: boolean }) {
   const [codes, setCodes] = useState<string[] | null>(null);
-  if (codes) return <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />;
-  return enabled ? <Manage enabledAt={enabledAt} recoveryCodesLeft={recoveryCodesLeft} onCodes={setCodes} /> : <Setup onEnabled={setCodes} />;
+  if (codes) return <RecoveryCodes codes={codes} onDone={() => { setCodes(null); onFinished?.(); }} />;
+  return enabled ? <Manage enabledAt={enabledAt} recoveryCodesLeft={recoveryCodesLeft} onCodes={setCodes} required={required} /> : <Setup onEnabled={setCodes} dueAt={dueAt} />;
 }

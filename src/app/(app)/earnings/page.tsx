@@ -65,6 +65,7 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
   // The same net ledger as the payout sheet, the Pay dialog and the payment guard.
   const ledger = subject.role === "ADMIN" ? null : await ledgerBalanceOf(subject.id, month);
   const carried = ledger?.carried ?? 0;
+  const paidLater = ledger?.paidLater ?? 0;
   const products = await db.product.findMany({
     where: { id: { in: [...new Set([...byProduct, ...appliedByProduct].map((g) => g.productId))] } },
     select: { id: true, name: true, bank: true, commission: true },
@@ -114,12 +115,22 @@ async function AgentEarnings({ viewer, subject, month, months }: { viewer: Curre
         </p>
       )}
 
+      {paidLater > 0 && (
+        <p className="mb-4 flex items-start gap-2 rounded-xl bg-surface-2 px-4 py-3 text-sm" role="status">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden />
+          <span>
+            <span className="font-medium">{formatINR(paidLater)} was paid for later months.</span>{" "}
+            It has been deducted from the amount due below, so nothing is paid twice.
+          </span>
+        </p>
+      )}
+
       {overpaid > 0 && (
         <p className="mb-4 flex items-start gap-2 rounded-xl bg-warning-soft px-4 py-3 text-sm" role="status">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
           <span>
-            <span className="font-medium">{formatINR(overpaid)} overpaid for {monthLabel(month)}.</span>{" "}
-            {self ? "You were" : `${subject.name} was`} paid {formatINR(paid)} but earned {formatINR(earned)}, usually because an approved sale was later reversed. The agency will adjust it in a later payment.
+            <span className="font-medium">{formatINR(overpaid)} overpaid so far.</span>{" "}
+            {self ? "You have" : `${subject.name} has`} been paid more than {self ? "you" : "they"} earned across all months, usually because an approved sale was later reversed. The agency will adjust it in a later payment.
           </span>
         </p>
       )}
@@ -228,7 +239,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
     (s, r) => ({ approvals: s.approvals + r.approvals, gross: s.gross + r.gross, share: s.share + r.share, margin: s.margin + r.margin, paid: s.paid + r.paid, due: s.due + r.due, overpaid: s.overpaid + r.overpaid }),
     { approvals: 0, gross: 0, share: 0, margin: 0, paid: 0, due: 0, overpaid: 0 },
   );
-  const balance = (r: { due: number; overpaid: number; direct?: boolean; carried?: number }) =>
+  const balance = (r: { due: number; overpaid: number; direct?: boolean; carried?: number; paidLater?: number }) =>
     r.direct ? <span className="text-fg-muted">—</span> : (
       <span className="inline-flex flex-col items-end gap-1">
         {r.overpaid > 0 ? <Badge tone="danger">Overpaid {formatINR(r.overpaid)}</Badge>
@@ -239,6 +250,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
             {r.carried > 0 ? `includes ${formatINR(r.carried)} from earlier months` : `after ${formatINR(-r.carried)} overpaid earlier`}
           </span>
         )}
+        {!!r.paidLater && <span className="text-xs text-fg-muted">after {formatINR(r.paidLater)} paid for later months</span>}
       </span>
     );
   const nameCell = (r: (typeof rows)[number]) => (
