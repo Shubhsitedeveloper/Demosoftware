@@ -65,8 +65,10 @@ async function main() {
   await db.user.deleteMany();
 
   const hash = await bcrypt.hash(DEMO_PASSWORD, 12);
-  const admin = await db.user.create({ data: { name: "Uddeshya", email: "admin@agency.in", passwordHash: hash, role: "ADMIN", payoutShare: 100 } });
-  const tl = await db.user.create({ data: { name: "Sonal Kapoor", email: "tl@agency.in", passwordHash: hash, role: "TEAM_LEADER", payoutShare: 75 } });
+  // Demo users keep the shared demo password (no forced change), so the public demo stays usable.
+  const demoPw = { passwordHash: hash, mustChangePassword: false, passwordChangedAt: new Date() };
+  const admin = await db.user.create({ data: { name: "Uddeshya", email: "admin@agency.in", ...demoPw, role: "ADMIN", payoutShare: 100 } });
+  const tl = await db.user.create({ data: { name: "Sonal Kapoor", email: "tl@agency.in", ...demoPw, role: "TEAM_LEADER", payoutShare: 75 } });
   const agentNames = ["Ravi Tiwari", "Aarti Saxena", "Imran Khan", "Megha Rawat", "Vivek Dubey"];
   const agents = [];
   for (const [i, name] of agentNames.entries()) {
@@ -75,7 +77,7 @@ async function main() {
         data: {
           name,
           email: i === 0 ? "agent@agency.in" : `${name.split(" ")[0].toLowerCase()}@agency.in`,
-          passwordHash: hash,
+          ...demoPw,
           role: "AGENT",
           leaderId: i < 3 ? tl.id : null,
           payoutShare: 70,

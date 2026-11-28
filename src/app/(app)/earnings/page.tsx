@@ -298,7 +298,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
                       <td className="text-right">{formatNum(r.approvals)}</td>
                       <td className="text-right">{formatINR(r.gross)}</td>
                       <td className="text-right text-fg-muted">{r.direct ? "—" : `${r.payoutShare}%`}</td>
-                      <td className="text-right font-medium">{formatINR(r.share)}</td>
+                      <td className="text-right font-medium">{formatINR(r.share)}{r.reversed > 0 && <span className="block text-xs font-normal text-danger">−{formatINR(r.reversed)} reversed</span>}</td>
                       <td className="text-right text-success">{formatINR(r.margin)}</td>
                       <td className="text-right text-fg-muted">{formatINR(r.paid)}</td>
                       <td className="text-right">{balance(r)}</td>
@@ -331,7 +331,7 @@ async function TeamEarnings({ user, month, months }: { user: CurrentUser; month:
                   <dl className="tnum grid grid-cols-3 gap-2 text-xs">
                     <div><dt className="text-fg-muted">Approvals</dt><dd className="font-medium text-fg">{r.approvals}</dd></div>
                     <div><dt className="text-fg-muted">GroMo</dt><dd className="font-medium text-fg">{formatINR(r.gross)}</dd></div>
-                    <div><dt className="text-fg-muted">{r.direct ? "Agent" : `Agent (${r.payoutShare}%)`}</dt><dd className="font-medium text-fg">{formatINR(r.share)}</dd></div>
+                    <div><dt className="text-fg-muted">{r.direct ? "Agent" : `Agent (${r.payoutShare}%)`}</dt><dd className="font-medium text-fg">{formatINR(r.share)}{r.reversed > 0 && <span className="block font-normal text-danger">−{formatINR(r.reversed)} reversed</span>}</dd></div>
                     <div><dt className="text-fg-muted">Margin</dt><dd className="font-medium text-success">{formatINR(r.margin)}</dd></div>
                     <div><dt className="text-fg-muted">Paid</dt><dd className="font-medium text-fg">{formatINR(r.paid)}</dd></div>
                     <div><dt className="text-fg-muted">{r.overpaid > 0 ? "Overpaid" : "Due"}</dt><dd className={`font-medium ${r.overpaid > 0 ? "text-danger" : "text-warning"}`}>{formatINR(r.overpaid > 0 ? r.overpaid : r.due)}</dd></div>

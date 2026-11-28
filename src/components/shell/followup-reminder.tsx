@@ -122,13 +122,13 @@ export function FollowupReminder({ initialDue, onCount }: { initialDue: number; 
   if (due <= 0 || hideHere || dismissed) return null;
 
   return (
-    <div className="animate-in mb-4 flex items-center gap-x-3 gap-y-2 rounded-2xl border border-warning/30 bg-warning-soft px-3 py-2 sm:flex-wrap sm:px-4 sm:py-3" role="status">
+    <div className="animate-in mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-warning/30 bg-warning-soft px-3 py-2 sm:px-4 sm:py-3" role="status">
       <AlarmClock className="h-5 w-5 shrink-0 text-warning" aria-hidden />
-      <p className="min-w-0 flex-1 text-sm font-medium text-fg">
+      <p className="min-w-0 flex-1 basis-24 text-sm font-medium text-fg">
         {plural(due, "follow-up")} due now
         <span className="hidden text-[13px] font-normal text-fg-muted sm:block">Customers who asked for a call back convert best when called on time.</span>
       </p>
-      <div className="flex items-center gap-1.5">
+      <div className="ml-auto flex items-center gap-1.5">
         {perm === "default" && (
           <button type="button" onClick={enable} className="hidden h-11 sm:inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg-muted hover:bg-surface hover:text-fg md:h-10">
             <BellRing className="h-4 w-4" aria-hidden /> Turn on alerts

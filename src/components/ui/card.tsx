@@ -7,12 +7,12 @@ export function Card({ className, ...p }: HTMLAttributes<HTMLDivElement>) {
 
 export function CardHeader({ title, description, action, className }: { title: ReactNode; description?: ReactNode; action?: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex items-start justify-between gap-3 px-5 pt-5 pb-3", className)}>
-      <div className="min-w-0">
+    <div className={cn("flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-5 pt-5 pb-3", className)}>
+      <div className="min-w-0 flex-1 basis-40">
         <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
         {description && <p className="mt-0.5 text-[13px] text-fg-muted">{description}</p>}
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="ml-auto max-w-full">{action}</div>}
     </div>
   );
 }

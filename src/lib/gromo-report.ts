@@ -1,4 +1,5 @@
 import type { SaleStatus } from "./constants";
+import { statusKey } from "./report-columns";
 
 /**
  * Pure parsers for GroMo report cells. Deliberately strict: money depends on
@@ -82,4 +83,73 @@ export function isDowngrade(from: SaleStatus, to: SaleStatus): boolean {
   if (from === to) return false;
   if (isDecided(from)) return true; // any change away from a decision is a reversal
   return RANK[to] < RANK[from];
+}
+
+// ---- card name matching ------------------------------------------------------
+
+const tokens = (s: string) =>
+  s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((t) => t.length > 1 && !["card", "credit", "bank", "the"].includes(t));
+
+/** How many words of the report's card name appear in a CRM card's bank + name (0 = no idea). */
+export function productScore(reportName: string, p: { name: string; bank: string }): number {
+  if (!reportName) return 0;
+  const want = tokens(reportName);
+  const have = new Set(tokens(`${p.bank} ${p.name}`));
+  return want.filter((t) => have.has(t)).length;
+}
+
+/** The one card the report name clearly points to, or null when it is a tie or no match. */
+export function bestProduct<P extends { name: string; bank: string }>(reportName: string, products: P[]): P | null {
+  const scored = products.map((p) => ({ p, n: productScore(reportName, p) })).sort((a, b) => b.n - a.n);
+  return scored[0] && scored[0].n > 0 && scored[0].n > (scored[1]?.n ?? 0) ? scored[0].p : null;
+}
+
+// ---- status as the admin decided it -------------------------------------------
+
+/**
+ * Status of a report row: the strict parser first, then the admin's own mapping.
+ * "unknown" = the admin still has to say what it means; "skip" = they chose to ignore it.
+ */
+export function resolveStatus(raw: string, statusMap: Record<string, SaleStatus | "SKIP">): SaleStatus | "unknown" | "skip" | "empty" {
+  const parsed = parseGromoStatus(raw);
+  if (parsed) return parsed;
+  if (!raw.trim()) return "empty";
+  const choice = statusMap[statusKey(raw)];
+  if (!choice) return "unknown";
+  return choice === "SKIP" ? "skip" : choice;
+}
+
+/** Last 4 digits of a masked mobile cell such as "XXXXXX1234" or "98XXXXX234" (null when not readable). */
+export function maskedPhoneHint(raw: string): string | null {
+  const t = raw.trim();
+  if (!/\d{4}$/.test(t) || !/^[+\d\sXx*•-]+$/.test(t)) return null;
+  return t.slice(-4);
+}
+
+// ---- report totals vs CRM totals ----------------------------------------------
+
+export type Bucket = "approved" | "pending" | "rejected";
+export type Totals = Record<Bucket, { count: number; payout: number }>;
+
+export const bucketOf = (s: string): Bucket => (s === "APPROVED" ? "approved" : s === "REJECTED" ? "rejected" : "pending");
+
+export function emptyTotals(): Totals {
+  return { approved: { count: 0, payout: 0 }, pending: { count: 0, payout: 0 }, rejected: { count: 0, payout: 0 } };
+}
+
+/** Adds one sale or report row. Payout only counts for approvals: a pending or rejected row earns nothing yet. */
+export function addToTotals(t: Totals, status: string, payout: number | null | undefined): Totals {
+  const b = bucketOf(status);
+  t[b].count++;
+  if (b === "approved") t[b].payout += Math.max(0, payout ?? 0);
+  return t;
+}
+
+/** Report minus CRM, per bucket (positive = the report has more). */
+export function totalsGap(report: Totals, crm: Totals): Totals {
+  const out = emptyTotals();
+  for (const b of ["approved", "pending", "rejected"] as const) {
+    out[b] = { count: report[b].count - crm[b].count, payout: report[b].payout - crm[b].payout };
+  }
+  return out;
 }

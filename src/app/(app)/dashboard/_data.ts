@@ -188,7 +188,8 @@ export async function teamToday(user: CurrentUser): Promise<AgentToday[]> {
   const today = istStartOfDay();
   const now = new Date();
   const agents = await db.user.findMany({
-    where: { active: true, role: { in: ["AGENT", "TEAM_LEADER"] }, ...(ids ? { id: { in: ids } } : {}) },
+    // Only people who sell: a team leader is not listed as one of their own agents.
+    where: { active: true, role: "AGENT", ...(ids ? { id: { in: ids } } : {}) },
     select: { id: true, name: true },
     orderBy: { name: "asc" },
   });

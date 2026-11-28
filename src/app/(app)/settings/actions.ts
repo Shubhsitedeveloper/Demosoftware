@@ -1,23 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { actionUser, hashPassword, passwordProblem, SESSION_COOKIE } from "@/lib/auth";
+import { actionUser, changeOwnPassword, currentSessionHash, PasswordError } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
-import { sha256 } from "@/lib/crypto";
 import { setSetting } from "@/lib/settings";
-import { throttleCheck, throttleClear, throttleFail } from "@/lib/throttle";
 import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
-
-async function currentTokenHash() {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return token ? sha256(token) : "";
-}
+import { beginSetup, confirmSetup, disableTwoStep, regenerateRecoveryCodes } from "@/lib/two-step";
 
 const profileSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
@@ -37,27 +29,13 @@ export async function updateProfileAction(form: FormData) {
 export async function changePasswordAction(form: FormData) {
   return run(async () => {
     const me = await actionUser();
-    const tKey = `pwchange:${me.id}`;
-    if (!(await throttleCheck(tKey, 5)).ok) throw new Error("Too many wrong attempts. Try again in a few minutes.");
-    const current = String(form.get("current") ?? "");
-    const next = String(form.get("next") ?? "");
-    const confirm = String(form.get("confirm") ?? "");
-    const user = await db.user.findUnique({ where: { id: me.id } });
-    if (!user || !(await bcrypt.compare(current, user.passwordHash))) {
-      await throttleFail(tKey, 15 * 60_000);
-      await audit(me.id, "user.password_change_failed", "user", me.id);
-      throw new Error("Current password is incorrect");
+    const input = { current: String(form.get("current") ?? ""), next: String(form.get("next") ?? ""), confirm: String(form.get("confirm") ?? "") };
+    try {
+      await changeOwnPassword(me.id, input);
+    } catch (e) {
+      if (e instanceof PasswordError) await audit(me.id, "user.password_change_failed", "user", me.id);
+      throw e;
     }
-    await throttleClear(tKey);
-    if (next !== confirm) throw new Error("The new password and its confirmation do not match");
-    if (next === current) throw new Error("The new password must be different from the current one");
-    const problem = passwordProblem(next);
-    if (problem) throw new Error(problem);
-    const keep = await currentTokenHash();
-    await db.$transaction([
-      db.user.update({ where: { id: me.id }, data: { passwordHash: await hashPassword(next) } }),
-      db.session.deleteMany({ where: { userId: me.id, NOT: { tokenHash: keep } } }),
-    ]);
     await audit(me.id, "user.password_change", "user", me.id);
     revalidatePath("/settings");
   }, "Password changed. You are signed out on other devices.");
@@ -66,12 +44,52 @@ export async function changePasswordAction(form: FormData) {
 export async function logoutOtherSessionsAction() {
   return run(async () => {
     const me = await actionUser();
-    const keep = await currentTokenHash();
+    const keep = await currentSessionHash();
     const res = await db.session.deleteMany({ where: { userId: me.id, NOT: { tokenHash: keep } } });
     await audit(me.id, "user.sessions_revoke", "user", me.id, { count: res.count });
     revalidatePath("/settings");
     return res.count;
   }, "Signed out on other devices");
+}
+
+const codeSchema = z.string().trim().min(6, "Enter the 6-digit code").max(20);
+
+/** Two-step sign-in is offered to admins, whose accounts can see full numbers and export data. */
+export async function startTwoStepSetupAction() {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"]);
+    return beginSetup(me.id);
+  });
+}
+
+export async function confirmTwoStepAction(code: string) {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"]);
+    const codes = await confirmSetup(me.id, codeSchema.parse(code));
+    await audit(me.id, "user.two_step_on", "user", me.id);
+    revalidatePath("/settings");
+    return codes;
+  }, "Two-step sign-in is on");
+}
+
+export async function newRecoveryCodesAction(code: string) {
+  return run(async () => {
+    const me = await actionUser();
+    const codes = await regenerateRecoveryCodes(me.id, codeSchema.parse(code));
+    await audit(me.id, "user.recovery_codes_new", "user", me.id);
+    revalidatePath("/settings");
+    return codes;
+  }, "New recovery codes made. The old ones no longer work.");
+}
+
+export async function disableTwoStepAction(form: FormData) {
+  return run(async () => {
+    const me = await actionUser();
+    const d = z.object({ password: z.string().min(1, "Enter your password").max(200), code: codeSchema }).parse(Object.fromEntries(form));
+    await disableTwoStep(me.id, d.password, d.code);
+    await audit(me.id, "user.two_step_off", "user", me.id, { self: true });
+    revalidatePath("/settings");
+  }, "Two-step sign-in is off");
 }
 
 const agencySchema = z.object({

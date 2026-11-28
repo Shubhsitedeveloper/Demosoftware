@@ -105,13 +105,15 @@ export function CardSuggest({ leadId, matches, aiOn, send, payoutShare }: { lead
           </p>
         ) : (
           <>
-            <div className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-center gap-2">
-              <Select aria-label="Pitch language" value={lang} onChange={(e) => setLang(e.target.value)}>
-                <option>English</option><option>Hinglish</option><option>Hindi</option>
-              </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-30 max-w-full flex-none">
+                <Select aria-label="Pitch language" value={lang} onChange={(e) => setLang(e.target.value)}>
+                  <option>English</option><option>Hinglish</option><option>Hindi</option>
+                </Select>
+              </div>
               <Button
                 variant="secondary"
-                className="w-full"
+                className="min-w-0 flex-1 basis-36"
                 loading={pending}
                 onClick={() =>
                   start(async () => {
@@ -136,18 +138,18 @@ export function CardSuggest({ leadId, matches, aiOn, send, payoutShare }: { lead
             <ul className="space-y-2">
               {top.map((m, i) => (
                 <li key={m.id} className="rounded-xl border border-border p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 text-sm font-medium">
-                        <CreditCard className="h-3.5 w-3.5 text-fg-subtle" />
-                        <span className="truncate">{m.bank} {m.name}</span>
+                  <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+                    <div className="min-w-0 flex-1 basis-40">
+                      <p className="flex items-start gap-1.5 text-sm font-medium">
+                        <CreditCard className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-subtle" />
+                        <span className="min-w-0 break-words">{m.bank} {m.name}</span>
                       </p>
                       <div className="mt-1 flex flex-wrap gap-1.5">
                         {(pitch ? m.id === pitch.bestCardId : i === 0) && <Badge tone="success">Best fit</Badge>}
                         {m.ltf ? <Badge tone="info">Lifetime free</Badge> : <Badge>Fee {formatINR(m.annualFee)}</Badge>}
                       </div>
                     </div>
-                    <div className="shrink-0 text-right">
+                    <div className="ml-auto text-right">
                       {payoutShare != null ? (
                         <>
                           <p className="tnum text-sm font-semibold text-success">You earn {formatINR(computeAgentPayout(m.commission, payoutShare))}</p>
@@ -179,7 +181,7 @@ export function CardSuggest({ leadId, matches, aiOn, send, payoutShare }: { lead
               <ul className="mt-2 space-y-1.5 text-xs">
                 {blocked.map((m) => (
                   <li key={m.id} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 rounded-lg bg-surface-2 px-2.5 py-1.5">
-                    <span className="min-w-0 truncate font-medium text-fg-muted">{m.bank} {m.name}</span>
+                    <span className="min-w-0 font-medium break-words text-fg-muted">{m.bank} {m.name}</span>
                     <span className="text-danger">{m.blockers[0]}</span>
                   </li>
                 ))}

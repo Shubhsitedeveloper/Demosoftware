@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, type LucideIcon } from "lucide-react";
 import { cn } from "./cn";
 
 export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
@@ -11,6 +12,15 @@ export function PageHeader({ title, description, actions }: { title: ReactNode; 
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
+  );
+}
+
+/** "← Leads" style link above a page title, with a full 44px touch target that does not shift the layout. */
+export function BackLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} className="-ml-2 mb-1 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg md:min-h-9">
+      <ArrowLeft className="h-4 w-4" aria-hidden /> {children}
+    </Link>
   );
 }
 

@@ -103,7 +103,7 @@ export function describeAudit(row: AuditRow, names: AuditNames = {}): AuditText 
   if (row.entity === "lead" && row.entityId && names.lead) href = `/leads/${row.entityId}`;
 
   switch (a) {
-    case "login.success": label = "Signed in"; sentence = `${who} signed in.`; break;
+    case "login.success": label = "Signed in"; sentence = `${who} signed in${m.recoveryCode ? " with a recovery code" : m.twoStep ? " with a two-step code" : ""}.`; break;
     case "login.failed": label = "Failed sign-in"; sentence = m.throttled ? `Sign-in as ${str(m.email) || "an unknown email"} was blocked after too many wrong attempts.` : `Someone tried to sign in as ${str(m.email) || "an unknown email"} with a wrong password.`; break;
     case "logout": label = "Signed out"; sentence = `${who} signed out.`; break;
     case "user.create": label = "User added"; sentence = `${who} added ${member}${has(m.role) ? ` as ${ROLE[str(m.role)] ?? str(m.role)}` : ""}.`; break;
@@ -115,6 +115,10 @@ export function describeAudit(row: AuditRow, names: AuditNames = {}): AuditText 
     case "user.password_reset": label = "Password reset"; sentence = `${who} reset the password for ${member}.`; break;
     case "user.password_change": label = "Password changed"; sentence = `${who} changed their own password.`; break;
     case "user.password_change_failed": label = "Password change failed"; sentence = `${who} entered a wrong current password while changing it.`; break;
+    case "login.code_failed": label = "Wrong sign-in code"; sentence = m.throttled ? `${who}'s two-step sign-in was paused after too many wrong codes.` : `${who}'s password was accepted but a wrong two-step code was entered.`; break;
+    case "user.two_step_on": label = "Two-step sign-in on"; sentence = `${who} turned on two-step sign-in.`; break;
+    case "user.two_step_off": label = "Two-step sign-in off"; sentence = m.self ? `${who} turned off their two-step sign-in.` : `${who} turned off two-step sign-in for ${member}.`; break;
+    case "user.recovery_codes_new": label = "New recovery codes"; sentence = `${who} made new two-step recovery codes.`; break;
     case "user.sessions_revoke": label = "Signed out other devices"; sentence = `${who} signed out of ${n(num(m.count), "other device")}.`; break;
     case "target.update": label = "Target set"; sentence = `${who} set the target for ${member}.`; break;
     case "lead.create": label = "Lead added"; sentence = `${who} added ${lead}.`; break;

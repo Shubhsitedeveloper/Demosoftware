@@ -1,6 +1,5 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlarmClock, ArrowLeft, History, ShieldAlert } from "lucide-react";
+import { AlarmClock, History, ShieldAlert } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManage, visibleUserIds } from "@/lib/access";
@@ -9,12 +8,14 @@ import { maskPhone } from "@/lib/phone";
 import { aiEnabled } from "@/lib/ai";
 import { formatDate, plural, relativeTime } from "@/lib/format";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { BackLink } from "@/components/ui/misc";
 import { cardMatchesFor, scopedLead } from "@/components/lead/data";
 import { ProfileCard } from "@/components/lead/profile-card";
 import { DetailLogCall } from "@/components/lead/detail-log-call";
 import { CardSuggest, ScoreCard, type MatchView } from "@/components/lead/ai-panels";
 import { SendLinkButton } from "@/components/lead/send-link-dialog";
 import { Timeline, type TimelineItem } from "@/components/lead/timeline";
+import { timelineLimit, timelineWindow } from "@/components/lead/timeline-window";
 
 export const metadata = { title: "Lead" };
 
@@ -25,10 +26,11 @@ const BLOCKED: Record<string, string> = {
   unreadable: "Not opened: this number could not be read. Ask your admin to check the encryption key.",
 };
 
-export default async function LeadPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ blocked?: string }> }) {
+export default async function LeadPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ blocked?: string; history?: string }> }) {
   const user = await requireUser();
   const { id } = await params;
-  const { blocked } = await searchParams;
+  const { blocked, history } = await searchParams;
+  const limit = timelineLimit(history);
   const base = await scopedLead(user, id);
   if (!base) notFound();
 
@@ -39,8 +41,11 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
       where: { id },
       include: {
         assignedTo: { select: { name: true } },
-        activities: { orderBy: { createdAt: "desc" }, take: 60, include: { user: { select: { name: true } } } },
+        // One extra activity tells the timeline whether older entries exist. Sales are few per lead and are placed by
+        // their latest date (decided, applied or sent), so all of them are read to keep the order exact.
+        activities: { orderBy: { createdAt: "desc" }, take: limit + 1, include: { user: { select: { name: true } } } },
         sales: { orderBy: { sentAt: "desc" }, include: { product: { select: { name: true, bank: true } }, user: { select: { name: true } } } },
+        _count: { select: { sales: true, activities: { where: { type: "CALL" } } } },
       },
     }),
     db.product.findMany({ where: { active: true }, orderBy: [{ bank: "asc" }, { name: "asc" }], select: { id: true, name: true, bank: true, defaultLink: true } }),
@@ -66,28 +71,25 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
   const bestId = matchView.find((m) => m.eligible)?.id;
   const sendProps = { leadId: lead.id, products: sendProducts, templates, aiOn, dnc: lead.dnc };
 
-  const timeline: TimelineItem[] = [
+  const timeline = timelineWindow<TimelineItem>([
     ...lead.activities.map((a) => ({ kind: "activity" as const, id: a.id, type: a.type, outcome: a.outcome, note: a.note, at: a.createdAt, by: a.user.name })),
     ...lead.sales.map((s) => ({ kind: "sale" as const, id: s.id, status: s.status, product: `${s.product.bank} ${s.product.name}`, earning: s.earning, at: s.decidedAt ?? s.appliedAt ?? s.sentAt, by: s.user.name, reference: s.reference })),
-  ].sort((a, b) => b.at.getTime() - a.at.getTime());
+  ], limit);
 
   // An unreadable number must not take the page down.
   let phone: string;
   try { phone = displayPhone(user, lead); } catch { phone = `${maskPhone(lead.phoneLast4)} (unavailable)`; }
   const blockedMsg = blocked ? BLOCKED[blocked] : undefined;
   const contactNote = blockedMsg ? null : contactBlock(lead);
-  const calls = lead.activities.filter((a) => a.type === "CALL").length;
-  const callCount = Math.max(lead.callAttempts, calls);
+  const callCount = Math.max(lead.callAttempts, lead._count.activities);
 
   const due = lead.nextFollowUpAt;
   const overdue = due && due <= new Date();
 
   return (
     <div className="animate-in">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <Link href="/leads" className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-sm text-fg-muted hover:bg-surface-2 hover:text-fg">
-          <ArrowLeft className="h-4 w-4" aria-hidden /> Leads
-        </Link>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <BackLink href="/leads">Leads</BackLink>
         {due && (
           <p className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-medium ${overdue ? "bg-danger-soft text-danger" : "bg-primary-soft text-primary"}`}>
             <AlarmClock className="h-3.5 w-3.5" aria-hidden /> Follow-up {overdue ? "due" : ""} {formatDate(due, true)} · {relativeTime(due)}
@@ -127,8 +129,14 @@ export default async function LeadPage({ params, searchParams }: { params: Promi
             <DetailLogCall leadId={lead.id} status={lead.status} aiOn={aiOn} />
           </div>
           <Card className="order-4 lg:order-none">
-            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${plural(callCount, "call")} logged · ${plural(lead.sales.length, "link")} sent`} />
-            <CardBody><Timeline items={timeline} /></CardBody>
+            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${plural(callCount, "call")} logged · ${plural(lead._count.sales, "link")} sent`} />
+            <CardBody>
+              <Timeline
+                items={timeline.shown}
+                olderHref={timeline.nextLimit ? `/leads/${lead.id}?history=${timeline.nextLimit}` : undefined}
+                capped={timeline.hasOlder && !timeline.nextLimit}
+              />
+            </CardBody>
           </Card>
         </div>
 

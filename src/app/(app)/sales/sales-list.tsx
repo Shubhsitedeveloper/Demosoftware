@@ -198,7 +198,8 @@ function UpdateSaleDialog({ sale, viewer, onClose }: { sale: SaleRowView; viewer
       });
       if (!res.ok) return void toast.error(res.error);
       if (!res.data.done) return setConfirm(res.data.needsConfirm);
-      toast.success("Sale updated");
+      if (res.data.countedIn) toast.success(`Sale updated. Approved again, so it counts in ${res.data.countedIn} (its first approval) as before.`);
+      else toast.success("Sale updated");
       onClose();
     });
 
@@ -259,7 +260,7 @@ function UpdateSaleDialog({ sale, viewer, onClose }: { sale: SaleRowView; viewer
             )
           )}
           {reversing && (
-            <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm">This removes the {formatINR(sale.earning)} earning from {viewer.role === "AGENT" ? "your" : `${sale.agent}'s`} total. The amount is remembered if you approve it again.</p>
+            <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm">This removes the {formatINR(sale.earning)} earning from {viewer.role === "AGENT" ? "your" : `${sale.agent}'s`} total. The amount and its approval month are remembered if you approve it again.</p>
           )}
         </div>
       )}

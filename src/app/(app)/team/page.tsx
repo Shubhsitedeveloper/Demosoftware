@@ -55,6 +55,8 @@ export default async function TeamPage() {
     active: u.active,
     openLeads: openMap.get(u.id) ?? 0,
     lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
+    mustChangePassword: u.mustChangePassword,
+    twoStep: !!u.totpEnabledAt,
     approvals: apMap.get(u.id)?._count._all ?? 0,
     earning: apMap.get(u.id)?._sum.earning ?? 0,
     target: u.targets[0] ? { callsPerDay: u.targets[0].callsPerDay, sales: u.targets[0].sales, earning: u.targets[0].earning, carried: u.targets[0].month !== month } : null,

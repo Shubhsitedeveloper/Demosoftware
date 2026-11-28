@@ -8,38 +8,17 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
-import { SALE_STATUSES, SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
-import { isDecided, isDowngrade, normRef, parseAmount, parseGromoStatus, parseReportDate } from "@/lib/gromo-report";
+import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
+import {
+  addToTotals, emptyTotals, isDecided, isDowngrade, maskedPhoneHint, normRef, parseAmount, parseReportDate, productScore, resolveStatus,
+  type Totals,
+} from "@/lib/gromo-report";
 import { formatINR } from "@/lib/format";
 import { statusKey } from "@/lib/report-columns";
-import { nextSaleState, shareFor } from "@/lib/sales-core";
-import { syncLeadStatus } from "@/lib/sales";
-
-const rowSchema = z.object({
-  reference: z.string().trim().max(120).optional().default(""),
-  phone: z.string().trim().max(40).optional().default(""),
-  status: z.string().trim().max(80).optional().default(""),
-  payout: z.string().trim().max(40).optional().default(""),
-  product: z.string().trim().max(160).optional().default(""),
-  date: z.string().trim().max(60).optional().default(""),
-});
-const rowsSchema = z.array(rowSchema).min(1, "The file has no rows").max(5000, "Upload up to 5,000 rows at a time");
-const optionsSchema = z.object({
-  /** The admin's choice for status texts we do not recognise. Key = statusKey(raw text). */
-  statusMap: z.record(z.string().max(80), z.enum([...SALE_STATUSES, "SKIP"])).default({}),
-  /** Allow the report to move a sale that is already Approved / Rejected to a different status. */
-  allowCorrections: z.boolean().default(false),
-});
-export type ReportRow = z.input<typeof rowSchema>;
-export type ReportOptions = z.input<typeof optionsSchema>;
-
-const tokens = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((t) => t.length > 1 && !["card", "credit", "bank", "the"].includes(t));
-function productScore(reportName: string, p: { name: string; bank: string }) {
-  if (!reportName) return 0;
-  const want = tokens(reportName);
-  const have = new Set(tokens(`${p.bank} ${p.name}`));
-  return want.filter((t) => have.has(t)).length;
-}
+import { istMonthKey, planSaleChange, recoveryAfter, shareFor, type SaleChange, type SaleMoney } from "@/lib/sales-core";
+import { lastApprovals, paidInMonth, shareInMonth, syncLeadStatus } from "@/lib/sales";
+import { optionsSchema, rowsSchema, type ReportOptions, type ReportRow } from "./schema";
+export type { ReportOptions, ReportRow };
 
 export type PlanRow = {
   row: number;
@@ -52,7 +31,9 @@ export type PlanRow = {
   /** GroMo payout after the update (Approved only). */
   earning: number | null;
   /** Where the payout figure comes from. */
-  earningFrom: "report" | "kept" | "card" | null;
+  earningFrom: "report" | "kept" | "restored" | "card" | null;
+  /** Month (YYYY-MM) the earning is counted in, for approvals. */
+  countsIn: string | null;
   by: "reference" | "phone";
   /** This row reverses a decided sale (only applied when corrections are allowed). */
   correction: boolean;
@@ -60,7 +41,26 @@ export type PlanRow = {
   removes: number;
 };
 export type HeldRow = PlanRow & { reason: string };
-export type UnmatchedRow = { row: number; reference: string; phoneLast4: string; status: string; reason: string };
+export type UnmatchedRow = {
+  row: number;
+  reference: string;
+  phoneLast4: string;
+  status: string;
+  reason: string;
+  /** No sale in the CRM for a row we understood: the admin can create one from it. */
+  creatable?: boolean;
+};
+/** Agent share a report takes back from one month, and what must be recovered if it was already paid. */
+export type Clawback = { agentId: string; agent: string; month: string; removed: number; paid: number; recover: number };
+export type ReportTotals = {
+  /** Every row whose status is understood. */
+  report: Totals;
+  /** Rows with no sale in the CRM (the gap that "Create sale" closes). */
+  notInCrm: Totals;
+  /** The matched sales as they are in the CRM now, and after applying. */
+  crmNow: Totals;
+  crmAfter: Totals;
+};
 export type UnknownStatus = { key: string; text: string; rows: number };
 export type Preview = {
   total: number;
@@ -69,12 +69,14 @@ export type Preview = {
   held: HeldRow[];
   unmatched: UnmatchedRow[];
   unknownStatuses: UnknownStatus[];
+  clawbacks: Clawback[];
+  totals: ReportTotals;
 };
 
 const include = {
   lead: { select: { id: true, name: true, phoneHash: true, phoneLast4: true } },
   product: { select: { name: true, bank: true, commission: true } },
-  user: { select: { name: true, payoutShare: true, role: true } },
+  user: { select: { id: true, name: true, payoutShare: true, role: true } },
 } as const;
 
 type SaleRow = Awaited<ReturnType<typeof loadSales>>[number];
@@ -82,7 +84,7 @@ function loadSales(where: object) {
   return db.sale.findMany({ where, include, orderBy: [{ sentAt: "desc" }, { id: "asc" }] });
 }
 
-type Internal = PlanRow & { sale: SaleRow; date: Date | null; explicit: number | null; setReference: string | null; leadId: string };
+type Internal = PlanRow & { sale: SaleRow; change: SaleChange; setReference: string | null; leadId: string };
 
 /** One pass over the file, with three batched queries regardless of its size. */
 async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof optionsSchema>) {
@@ -100,6 +102,8 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     hashes.length ? db.lead.findMany({ where: { phoneHash: { in: hashes } }, select: { id: true, phoneHash: true } }) : Promise.resolve([]),
   ]);
   const byPhoneSales = leads.length ? await loadSales({ leadId: { in: leads.map((l) => l.id) } }) : [];
+  // What a reversed sale had when it was last approved, so re-approving it works exactly like the Update dialog.
+  const previous = await lastApprovals([...new Set([...byRefSales, ...byPhoneSales].filter((s) => s.status !== "APPROVED").map((s) => s.id))]);
 
   const refMap = new Map<string, SaleRow[]>();
   for (const s of byRefSales) {
@@ -116,6 +120,10 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
   const unmatched: UnmatchedRow[] = [];
   const unknown = new Map<string, UnknownStatus>();
   const seen = new Map<string, { to: SaleStatus; base: { row: number; reference: string; phoneLast4: string; status: string }; conflict: boolean; payout: number | null }>();
+  /** Matched sales and their state after this report (undefined = unchanged). */
+  const matched = new Map<string, { sale: SaleRow; after?: SaleMoney }>();
+  const report = emptyTotals();
+  const notInCrm = emptyTotals();
   let unchanged = 0;
 
   for (const [i, r] of rows.entries()) {
@@ -124,27 +132,25 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     const base = { row: rowNo, reference: r.reference, phoneLast4: ph?.last4 ?? "", status: r.status };
 
     // ---- status: strict parser first, then the admin's own mapping -------
-    let to = parseGromoStatus(r.status);
-    if (!to) {
-      if (!r.status) {
-        unmatched.push({ ...base, reason: "Status column is empty" });
-        continue;
-      }
-      const key = statusKey(r.status);
-      const choice = options.statusMap[key];
-      if (!choice) {
-        const u = unknown.get(key) ?? { key, text: r.status.slice(0, 60), rows: 0 };
-        u.rows++;
-        unknown.set(key, u);
-        unmatched.push({ ...base, reason: "Status not recognised. Choose what it means above." });
-        continue;
-      }
-      if (choice === "SKIP") {
-        unmatched.push({ ...base, reason: "Skipped (you chose to ignore this status)" });
-        continue;
-      }
-      to = choice;
+    const resolved = resolveStatus(r.status, options.statusMap);
+    if (resolved === "empty") {
+      unmatched.push({ ...base, reason: "Status column is empty" });
+      continue;
     }
+    if (resolved === "unknown") {
+      const key = statusKey(r.status);
+      const u = unknown.get(key) ?? { key, text: r.status.slice(0, 60), rows: 0 };
+      u.rows++;
+      unknown.set(key, u);
+      unmatched.push({ ...base, reason: "Status not recognised. Choose what it means above." });
+      continue;
+    }
+    if (resolved === "skip") {
+      unmatched.push({ ...base, reason: "Skipped (you chose to ignore this status)" });
+      continue;
+    }
+    const to: SaleStatus = resolved;
+    addToTotals(report, to, parseAmount(r.payout));
 
     // ---- find the sale ----------------------------------------------------
     let sale: SaleRow | null = null;
@@ -178,7 +184,15 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       }
     }
     if (!sale) {
-      unmatched.push({ ...base, reason: !r.reference && !ph ? "No reference or valid mobile number" : "No matching sale in the CRM" });
+      addToTotals(notInCrm, to, parseAmount(r.payout));
+      const readable = !(to === "APPROVED" && r.payout.trim() && parseAmount(r.payout) == null);
+      const findable = !!r.reference || !!ph || !!maskedPhoneHint(r.phone);
+      unmatched.push({
+        ...base,
+        phoneLast4: base.phoneLast4 || maskedPhoneHint(r.phone) || "",
+        reason: !findable ? "No reference or mobile number" : readable ? "No matching sale in the CRM" : `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`,
+        creatable: findable && readable,
+      });
       continue;
     }
     // A payout cell we cannot read is never replaced by a guess (a negative figure is a recovery, not income).
@@ -196,6 +210,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
           const at = list.findIndex((u) => u.saleId === sale.id);
           if (at >= 0) list.splice(at, 1);
         }
+        matched.set(sale.id, { sale });
         if (!earlier.conflict) unmatched.push({ ...earlier.base, reason: `Conflicts with row ${rowNo} (same sale, different status or payout). Nothing was changed; update this sale in Sales.` });
         earlier.conflict = true;
         unmatched.push({ ...base, reason: `Conflicts with row ${earlier.base.row} (same sale, different status or payout). Nothing was changed; update this sale in Sales.` });
@@ -204,6 +219,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     }
     const mark = { to, base, conflict: false, payout: parseAmount(r.payout) ?? null };
     seen.set(sale.id, mark);
+    matched.set(sale.id, { sale });
 
     // ---- what would change ------------------------------------------------
     const from = sale.status as SaleStatus;
@@ -215,10 +231,19 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     const reportDate = parseReportDate(r.date);
     const floor = sale.appliedAt && sale.appliedAt > sale.sentAt ? sale.appliedAt : sale.sentAt;
     const date = reportDate && reportDate < floor ? floor : reportDate;
-    const next = nextSaleState(sale, to, { commission: sale.product.commission, sharePercent: shareFor(sale.user), earning: explicit, now: date ?? undefined });
+    const prev = previous.get(sale.id);
+    const change = planSaleChange(sale, to, {
+      commission: sale.product.commission,
+      sharePercent: shareFor(sale.user),
+      earning: explicit,
+      lastEarning: explicit == null ? prev?.earning : null,
+      lastApprovedAt: prev?.decidedAt,
+      date,
+    });
+    const next = change.next;
     const setReference = by === "phone" && r.reference && !sale.reference ? normRef(r.reference) : null;
     // Lowering money that is already recorded is as serious as reversing the status.
-    const lowers = from === "APPROVED" && to === "APPROVED" && sale.earning > 0 && next.earning < sale.earning;
+    const lowers = change.lowering;
     const correction = isDowngrade(from, to) || lowers;
     const row: Internal = {
       row: rowNo,
@@ -230,13 +255,18 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       from,
       to,
       earning: to === "APPROVED" ? next.earning : null,
-      earningFrom: to !== "APPROVED" ? null : explicit != null ? "report" : from === "APPROVED" && sale.earning > 0 ? "kept" : "card",
+      earningFrom:
+        to !== "APPROVED" ? null
+        : explicit != null ? "report"
+        : from === "APPROVED" && sale.earning > 0 ? "kept"
+        : (prev?.earning ?? 0) > 0 ? "restored"
+        : "card",
+      countsIn: to === "APPROVED" && next.decidedAt ? istMonthKey(next.decidedAt) : null,
       by,
       correction,
-      removes: from === "APPROVED" ? Math.max(0, sale.agentPayout - next.agentPayout) : 0,
+      removes: change.removedShare,
       sale,
-      date,
-      explicit,
+      change,
       setReference,
     };
     if (from === to && next.earning === sale.earning && !setReference) {
@@ -256,10 +286,53 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
     }
     updates.push(row);
   }
-  return { updates, held, unmatched, unknownStatuses: [...unknown.values()].sort((a, b) => b.rows - a.rows), unchanged };
+
+  // ---- totals: the matched sales now and after applying ----------------------
+  for (const u of updates) matched.set(u.saleId, { sale: u.sale, after: u.change.next });
+  const crmNow = emptyTotals();
+  const crmAfter = emptyTotals();
+  for (const { sale, after } of matched.values()) {
+    addToTotals(crmNow, sale.status, sale.earning);
+    addToTotals(crmAfter, (after ?? sale).status, (after ?? sale).earning);
+  }
+
+  return {
+    updates,
+    held,
+    unmatched,
+    unknownStatuses: [...unknown.values()].sort((a, b) => b.rows - a.rows),
+    unchanged,
+    clawbacks: await clawbacksFor(updates),
+    totals: { report, notInCrm, crmNow, crmAfter },
+  };
 }
 
-const publicRow = ({ sale: _s, date: _d, explicit: _e, setReference: _r, leadId: _l, ...m }: Internal): PlanRow => m;
+/**
+ * Agent share the updates take away, per agent and month (approved sales count by
+ * decision date), and how much of it was already paid out and must be recovered.
+ * Same rule as the manual Update dialog.
+ */
+async function clawbacksFor(updates: Internal[]): Promise<Clawback[]> {
+  const net = new Map<string, { agentId: string; agent: string; month: string; delta: number }>();
+  for (const u of updates) {
+    for (const m of u.change.moves) {
+      const k = `${u.sale.userId}|${m.month}`;
+      const e = net.get(k) ?? { agentId: u.sale.userId, agent: u.sale.user.name, month: m.month, delta: 0 };
+      e.delta += m.delta;
+      net.set(k, e);
+    }
+  }
+  const losses = [...net.values()].filter((e) => e.delta < 0 && e.agentId);
+  const out = await Promise.all(
+    losses.map(async (e) => {
+      const [share, paid] = await Promise.all([shareInMonth(e.agentId, e.month), paidInMonth(e.agentId, e.month)]);
+      return { agentId: e.agentId, agent: e.agent, month: e.month, removed: -e.delta, paid, recover: recoveryAfter(share, paid, e.delta) };
+    }),
+  );
+  return out.sort((a, b) => b.recover - a.recover || b.removed - a.removed || a.agent.localeCompare(b.agent) || a.month.localeCompare(b.month));
+}
+
+const publicRow = ({ sale: _s, change: _c, setReference: _r, leadId: _l, ...m }: Internal): PlanRow => m;
 
 export async function previewReport(rows: ReportRow[], options: ReportOptions = {}) {
   return run(async (): Promise<Preview> => {
@@ -273,6 +346,8 @@ export async function previewReport(rows: ReportRow[], options: ReportOptions = 
       held: p.held.map(({ reason, ...h }) => ({ ...publicRow(h), reason })),
       unmatched: p.unmatched,
       unknownStatuses: p.unknownStatuses,
+      clawbacks: p.clawbacks,
+      totals: p.totals,
     };
   });
 }
@@ -298,12 +373,7 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
       await db.$transaction(
         async (tx) => {
           for (const u of chunk) {
-            const next = nextSaleState(u.sale, u.to, {
-              commission: u.sale.product.commission,
-              sharePercent: shareFor(u.sale.user),
-              earning: u.explicit,
-              now: u.date ?? undefined,
-            });
+            const next = u.change.next;
             const ref = u.setReference && !taken.has(u.setReference) ? u.setReference : null;
             if (ref) taken.add(ref);
             await tx.sale.update({
@@ -330,16 +400,25 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
               })),
             });
           }
-          const reversed = chunk.filter((u) => u.sale.earning > 0 && (u.to !== "APPROVED" || (u.explicit != null && u.explicit !== u.sale.earning)));
-          if (reversed.length) {
-            // remembered so a later re-approval restores the real amount, and so the change is traceable
+          // Money that is taken away or comes back is remembered: a later re-approval restores the real
+          // amount and its first approval month, and the payout sheet shows what was reversed.
+          const moneyChanges = chunk.filter((u) => u.change.reversing || u.change.lowering || u.change.restoring || (u.sale.earning > 0 && u.change.next.earning !== u.sale.earning));
+          if (moneyChanges.length) {
             await tx.auditLog.createMany({
-              data: reversed.map((u) => ({
+              data: moneyChanges.map((u) => ({
                 userId: user.id,
                 action: "sale.report",
                 entity: "sale",
                 entityId: u.saleId,
-                meta: JSON.stringify({ from: u.from, to: u.to, previousEarning: u.sale.earning, row: u.row }),
+                meta: JSON.stringify({
+                  from: u.from,
+                  to: u.to,
+                  row: u.row,
+                  ...(u.sale.earning > 0 ? { previousEarning: u.sale.earning } : {}),
+                  ...(u.from === "APPROVED" && u.sale.decidedAt && (u.change.reversing || u.change.lowering) ? { previousDecidedAt: u.sale.decidedAt.toISOString() } : {}),
+                  agentId: u.sale.userId,
+                  shareMoves: u.change.moves,
+                }),
               })),
             });
           }
@@ -360,6 +439,7 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
       corrections,
       allowCorrections: opts.allowCorrections,
       mappedStatuses: Object.keys(opts.statusMap).length,
+      ...(p.clawbacks.length ? { removedShare: p.clawbacks.reduce((n, c) => n + c.removed, 0), toRecover: p.clawbacks.reduce((n, c) => n + c.recover, 0) } : {}),
     });
     for (const path of ["/sales", "/earnings", "/leaderboard", "/dashboard", "/leads"]) revalidatePath(path);
     return { updated: changed, unchanged: p.unchanged, held: p.held.length, unmatched: p.unmatched.length, corrections };

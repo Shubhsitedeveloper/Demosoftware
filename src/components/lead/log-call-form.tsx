@@ -14,6 +14,7 @@ import { formatDate, formatINR } from "@/lib/format";
 import { aiCleanNoteAction, type LogCallInput, type NoteSuggestion } from "./actions";
 import { Chip } from "./chips";
 import { followUpPresets, parseIstLocal, toIstLocal } from "./ist";
+import { saveBlocker } from "./log-call-rules";
 
 const OUTCOME_TONE: Record<CallOutcome, "success" | "danger" | "warning" | "primary"> = {
   CONNECTED: "success",
@@ -32,6 +33,7 @@ export function LogCallForm({
   shortcuts = false,
   secondary,
   aiOn,
+  requireOutcome = false,
 }: {
   leadId: string;
   status: string;
@@ -40,6 +42,8 @@ export function LogCallForm({
   shortcuts?: boolean;
   secondary?: React.ReactNode;
   aiOn: boolean;
+  /** Calling mode: a call result must be chosen before saving (and moving on). */
+  requireOutcome?: boolean;
 }) {
   const [outcome, setOutcome] = useState<CallOutcome | null>(null);
   const [note, setNote] = useState("");
@@ -109,10 +113,13 @@ export function LogCallForm({
     toast.success("Suggestion applied");
   }
 
+  const blocker = saveBlocker({ outcome, requireOutcome, hasFollowUp: !!followUp });
+  const hintId = `save-hint-${leadId}`;
+
   async function submit() {
     if (busy.current) return;
+    if (blocker) { toast.error(blocker); return; }
     if (!outcome && !note.trim() && newStatus === status && !followUp) { toast.error("Select a call result or add a note"); return; }
-    if (outcome === "CALLBACK" && !followUp) { toast.error("Pick a follow-up time for the call back"); return; }
     if (followUp && followUp.getTime() < Date.now() - 60_000) { toast.error("Follow-up time is in the past. Pick a later time."); return; }
     busy.current = true;
     setSaving(true);
@@ -250,12 +257,15 @@ export function LogCallForm({
 
       {/* On phones the save bar stays in reach above the bottom navigation. */}
       <div className={cn(
-        "sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 -mx-2 flex gap-2 rounded-2xl border border-border bg-surface p-2 shadow-pop",
+        "sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 -mx-2 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-surface p-2 shadow-pop",
         "lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none",
         secondary ? "justify-between" : "justify-end",
       )}>
+        {blocker && (
+          <p id={hintId} className="basis-full px-1 text-[13px] text-fg-muted lg:basis-auto lg:text-right" aria-live="polite">{blocker}</p>
+        )}
         {secondary}
-        <Button type="button" onClick={submit} loading={saving} className="min-w-32 flex-1 lg:flex-none">
+        <Button type="button" onClick={submit} loading={saving} disabled={!!blocker} aria-describedby={blocker ? hintId : undefined} className="min-w-32 flex-1 lg:flex-none">
           {submitLabel}
           {shortcuts && <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[10px] opacity-70 lg:inline">⌘↵</kbd>}
         </Button>

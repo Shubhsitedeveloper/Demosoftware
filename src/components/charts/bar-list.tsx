@@ -17,9 +17,9 @@ export function BarList({
       <ul className="space-y-3">
         {items.map((i) => (
           <li key={i.name} title={`${i.name}: ${format(i.value)}${i.sub ? ` · ${i.sub}` : ""}`}>
-            <div className="mb-1 flex items-baseline justify-between gap-3 text-[13px]">
-              <span className="truncate text-fg">{i.name}</span>
-              <span className="tnum shrink-0 font-medium text-fg">
+            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[13px]">
+              <span className="min-w-0 break-words text-fg">{i.name}</span>
+              <span className="tnum ml-auto font-medium text-fg">
                 {format(i.value)}
                 {i.sub && <span className="ml-1.5 font-normal text-fg-muted">{i.sub}</span>}
               </span>

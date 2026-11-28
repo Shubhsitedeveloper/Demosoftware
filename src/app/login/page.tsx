@@ -1,14 +1,15 @@
 import { redirect } from "next/navigation";
 import { CreditCard, ShieldCheck, Sparkles, TrendingUp } from "lucide-react";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { getSetting } from "@/lib/settings";
 import { LoginForm } from "./login-form";
 
 export const metadata = { title: "Sign in" };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  if (await getCurrentUser()) redirect("/dashboard");
-  const { next } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; expired?: string }> }) {
+  const signedIn = await getSessionUser();
+  if (signedIn) redirect(signedIn.mustChangePassword ? "/change-password" : "/dashboard");
+  const { next, expired } = await searchParams;
   const agency = await getSetting("agencyName");
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
@@ -37,6 +38,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           </div>
           <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
           <p className="mt-1.5 mb-8 text-sm text-fg-muted">Sign in to your {agency} account</p>
+          {expired && <p className="mb-4 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning" role="status">Your sign-in timed out. Enter your email and password again.</p>}
           <LoginForm next={next} />
           <p className="mt-6 text-center text-[13px] text-fg-muted">Forgot your password? Ask your admin to reset it.</p>
         </div>

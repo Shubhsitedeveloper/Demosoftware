@@ -7,6 +7,7 @@ import { moveOpenSales } from "@/lib/sales";
 import { actionUser, hashPassword, passwordProblem } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
+import { clearTwoStep } from "@/lib/two-step";
 import { ROLES } from "@/lib/constants";
 import { monthKey } from "@/lib/format";
 
@@ -54,7 +55,8 @@ export async function createUserAction(form: FormData) {
     if (await db.user.findUnique({ where: { email: data.email } })) throw new Error("A user with this email already exists");
     const leaderId = await validLeader(data.leaderId, data.role);
     const u = await db.user.create({
-      data: { ...data, leaderId, passwordHash: await hashPassword(password) },
+      // The admin knows this password, so the user must choose their own on first sign-in.
+      data: { ...data, leaderId, passwordHash: await hashPassword(password), mustChangePassword: true },
     });
     await audit(me.id, "user.create", "user", u.id, { name: u.name, email: u.email, role: u.role });
     revalidatePath("/team");
@@ -155,12 +157,28 @@ export async function resetPasswordAction(id: string, password: string) {
     const u = await db.user.findUnique({ where: { id } });
     if (!u) throw new Error("User not found");
     await db.$transaction([
-      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password) } }),
+      // A temporary password: the user must replace it when they next sign in (not for your own account).
+      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password), mustChangePassword: id !== me.id } }),
       db.session.deleteMany({ where: { userId: id } }),
+      db.loginChallenge.deleteMany({ where: { userId: id } }),
     ]);
     await audit(me.id, "user.password_reset", "user", id, { name: u.name, email: u.email });
     revalidatePath("/team");
   }, "Password reset. The user is signed out on all devices.");
+}
+
+export async function resetTwoStepAction(id: string) {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"]);
+    if (id === me.id) throw new Error("Turn off your own two-step sign-in from Settings");
+    const u = await db.user.findUnique({ where: { id }, select: { name: true, email: true, totpEnabledAt: true } });
+    if (!u) throw new Error("User not found");
+    if (!u.totpEnabledAt) throw new Error("Two-step sign-in is already off for this user");
+    await clearTwoStep(id);
+    await db.session.deleteMany({ where: { userId: id } });
+    await audit(me.id, "user.two_step_off", "user", id, { name: u.name, email: u.email });
+    revalidatePath("/team");
+  }, "Two-step sign-in turned off. The user is signed out on all devices.");
 }
 
 const targetSchema = z.object({

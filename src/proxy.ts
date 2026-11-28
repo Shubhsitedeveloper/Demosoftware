@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE_NAMES } from "@/lib/session-core";
 
 const PUBLIC = ["/login", "/_next", "/favicon", "/manifest", "/icon", "/api/health"];
 
@@ -31,10 +32,13 @@ function strictCsp(nonce: string) {
 
 function pass(req: NextRequest) {
   const isPage = !req.nextUrl.pathname.startsWith("/api/") && !req.nextUrl.pathname.startsWith("/_next");
-  if (!STRICT || !isPage) return NextResponse.next();
+  if (!isPage) return NextResponse.next();
+  const headers = new Headers(req.headers);
+  // Always overwritten here, never taken from the client: lets the app layout answer 404 for pages a role cannot open.
+  headers.set("x-pathname", req.nextUrl.pathname);
+  if (!STRICT) return NextResponse.next({ request: { headers } });
   const nonce = btoa(crypto.randomUUID());
   const csp = strictCsp(nonce);
-  const headers = new Headers(req.headers);
   headers.set("x-nonce", nonce);
   headers.set("Content-Security-Policy", csp); // Next.js reads the nonce from here while rendering
   const res = NextResponse.next({ request: { headers } });
@@ -46,7 +50,7 @@ function pass(req: NextRequest) {
 export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((p) => pathname.startsWith(p))) return pass(req);
-  if (!req.cookies.get("gcrm_session")) {
+  if (!SESSION_COOKIE_NAMES.some((n) => req.cookies.has(n))) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const url = req.nextUrl.clone();
     url.pathname = "/login";

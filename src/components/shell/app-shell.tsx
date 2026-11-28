@@ -39,7 +39,7 @@ function ThemeToggle() {
         document.documentElement.classList.toggle("dark", next);
         try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
       }}
-      className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg"
+      className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg lg:h-10 lg:w-10"
       aria-label={dark ? "Light mode" : "Dark mode"}
     >
       {dark ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
@@ -98,7 +98,7 @@ export function AppShell({ user, agency, children, followupsDue: initialDue }: P
                     prefetch={false}
                     aria-current={isActive(i.href) ? "page" : undefined}
                     className={cn(
-                      "group flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors lg:h-9",
+                      "group flex min-h-11 items-center gap-3 rounded-lg px-3 py-1 text-sm transition-colors lg:min-h-9",
                       isActive(i.href) ? "bg-primary-soft font-medium text-primary" : "text-fg-muted hover:bg-surface-2 hover:text-fg",
                     )}
                   >
@@ -123,7 +123,7 @@ export function AppShell({ user, agency, children, followupsDue: initialDue }: P
           </div>
           <ThemeToggle />
           <form action={logoutAction}>
-            <button className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-danger-soft hover:text-danger" aria-label="Sign out">
+            <button className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-danger-soft hover:text-danger lg:h-10 lg:w-10" aria-label="Sign out">
               <LogOut className="h-4 w-4" aria-hidden />
             </button>
           </form>

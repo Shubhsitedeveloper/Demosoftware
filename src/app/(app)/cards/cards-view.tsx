@@ -132,8 +132,8 @@ function EligibilityChecker({ cards, share }: { cards: CardItem[]; share: Share 
               <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 {eligible.slice(0, 6).map((r, i) => (
                   <li key={r.card.id} className={cn("rounded-xl border px-4 py-3", i === 0 ? "border-primary/40 bg-primary-soft/50" : "border-border")}>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="min-w-0 truncate text-sm font-medium">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="min-w-0 text-sm font-medium break-words">
                         {i === 0 && <Sparkles className="mr-1 inline h-3.5 w-3.5 text-primary" aria-label="Best fit" />}
                         {r.card.bank} {r.card.name}
                       </p>
@@ -191,7 +191,7 @@ function ProductCard({ card: c, link, isAdmin, share, onEdit }: { card: CardItem
       <div className="flex items-start justify-between gap-3 px-5 pt-5">
         <div className="min-w-0">
           <p className="text-xs font-medium text-fg-muted">{c.bank}</p>
-          <h3 className="truncate text-base font-semibold tracking-tight">{c.name}</h3>
+          <h3 className="text-base font-semibold tracking-tight break-words">{c.name}</h3>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
           {c.ltf && <Badge tone="success">Lifetime free</Badge>}

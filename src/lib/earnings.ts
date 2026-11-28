@@ -2,7 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { monthRange } from "./format";
-import { payoutBalance } from "./sales-core";
+import { payoutBalance, reversedShareFromMeta } from "./sales-core";
 
 export type Funnel = {
   calls: number;
@@ -144,7 +144,25 @@ export type PayoutRow = {
   overpaid: number;
   /** Balance left from all earlier months: positive = still unpaid, negative = overpaid then. */
   carried: number;
+  /** Agent share taken back from this month's approvals after they were recorded (reversed or lowered). Already left out of `share`. */
+  reversed: number;
 };
+
+/**
+ * Agent share taken back from sales approved in `monthKey`, per user (see
+ * `reversedShareFromMeta`). Sale changes record the months they move money in.
+ */
+export async function reversedInMonth(monthKey: string, userIds: string[]): Promise<Map<string, number>> {
+  if (!userIds.length) return new Map();
+  const logs = await db.auditLog.findMany({
+    // the exact JSON written by shareMoves(): {"month":"YYYY-MM","delta":n}
+    where: { entity: "sale", action: { in: ["sale.status", "sale.report"] }, meta: { contains: `{"month":"${monthKey}","delta":` } },
+    select: { meta: true },
+  });
+  const all = reversedShareFromMeta(logs.map((l) => l.meta), monthKey);
+  const ids = new Set(userIds);
+  return new Map([...all].filter(([id]) => ids.has(id)));
+}
 
 /** What each user was still owed (+) or had been overpaid (−) across every month before `monthKey`. */
 export async function carriedBalances(monthKey: string, userIds: string[]): Promise<Map<string, number>> {
@@ -168,7 +186,7 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
     orderBy: { name: "asc" },
   });
   const ids = users.map((u) => u.id);
-  const [carry, agg, paid] = await Promise.all([
+  const [carry, agg, paid, reversed] = await Promise.all([
     carriedBalances(monthKey, ids),
     db.sale.groupBy({
       by: ["userId"],
@@ -177,6 +195,7 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
       _sum: { earning: true, agentPayout: true },
     }),
     db.payout.groupBy({ by: ["userId"], where: { userId: { in: ids }, month: monthKey, voidedAt: null }, _sum: { amount: true } }),
+    reversedInMonth(monthKey, ids),
   ]);
   const am = new Map(agg.map((a) => [a.userId, a]));
   const pm = new Map(paid.map((p) => [p.userId, p._sum.amount ?? 0]));
@@ -202,10 +221,11 @@ export async function payoutSheet(monthKey: string, userIds: string[] | null): P
         // One net balance per agent: this month plus whatever was left unpaid (or overpaid) before it.
         ...payoutBalance(share + (direct ? 0 : (carry.get(u.id) ?? 0)), p),
         carried: direct ? 0 : (carry.get(u.id) ?? 0),
+        reversed: direct ? 0 : (reversed.get(u.id) ?? 0),
       };
     })
     // admins appear only when they made sales themselves; deactivated users only when the month has data for them
-    .filter((r) => (r.direct ? r.approvals > 0 : r.active || r.approvals > 0 || r.paid > 0 || r.carried !== 0));
+    .filter((r) => (r.direct ? r.approvals > 0 : r.active || r.approvals > 0 || r.paid > 0 || r.carried !== 0 || r.reversed > 0));
 }
 
 export type DayPoint = { key: string; label: string; calls: number; links: number; approvals: number };

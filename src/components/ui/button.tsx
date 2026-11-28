@@ -13,15 +13,17 @@ const variants: Record<Variant, string> = {
   success: "bg-success-solid text-on-solid hover:opacity-90",
 };
 const sizes: Record<Size, string> = {
-  sm: "h-10 px-3 text-[13px] gap-1.5 rounded-lg md:h-8",
-  md: "h-11 px-4 text-sm gap-2 rounded-xl md:h-10",
-  lg: "h-12 px-5 text-[15px] gap-2 rounded-xl",
+  // Phones get the 44px minimum touch target; desktop keeps the compact size. Heights are minimums so a
+  // label can wrap onto a second line at large text sizes instead of running off the screen.
+  sm: "min-h-11 px-3 py-1 text-[13px] gap-1.5 rounded-lg md:min-h-8",
+  md: "min-h-11 px-4 py-1.5 text-sm gap-2 rounded-xl md:min-h-10",
+  lg: "min-h-12 px-5 py-2 text-[15px] gap-2 rounded-xl",
   icon: "h-11 w-11 rounded-xl md:h-10 md:w-10",
 };
 
 export function buttonClass(variant: Variant = "primary", size: Size = "md", className?: string) {
   return cn(
-    "inline-flex items-center justify-center font-medium whitespace-nowrap select-none cursor-pointer",
+    "inline-flex max-w-full items-center justify-center text-center leading-snug font-medium select-none cursor-pointer",
     "transition-[background-color,color,transform,opacity] duration-150 active:scale-[0.97]",
     "disabled:opacity-50 disabled:pointer-events-none",
     variants[variant],

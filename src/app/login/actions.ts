@@ -2,10 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { createSession, destroySession, getCurrentUser, verifyLogin } from "@/lib/auth";
+import { createSession, destroySession, getSessionUser, verifyLogin } from "@/lib/auth";
 import { audit } from "@/lib/audit";
+import { safeNextPath } from "@/lib/session-core";
+import { cancelChallenge, completeChallenge, startChallenge } from "@/lib/two-step";
 
-const schema = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200), next: z.string().optional() });
+const schema = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200), next: z.string().max(500).optional() });
 
 export type LoginState = { error?: string } | undefined;
 
@@ -17,15 +19,39 @@ export async function loginAction(_prev: LoginState, form: FormData): Promise<Lo
     await audit(null, "login.failed", "user", undefined, { email: parsed.data.email.toLowerCase().slice(0, 120), throttled: /Too many/.test(res.error) });
     return { error: res.error };
   }
+  if (res.twoStep) {
+    await startChallenge(res.userId, parsed.data.next);
+    redirect("/login/verify");
+  }
   await createSession(res.userId);
   await audit(res.userId, "login.success", "user", res.userId);
-  const next = parsed.data.next;
-  // Only same-origin relative paths: block "//host", "/\\host" and control chars (browsers treat "\\" as "/").
-  redirect(next && /^\/(?![/\\])/.test(next) && !/[\\\x00-\x1f]/.test(next) ? next : "/dashboard");
+  redirect(safeNextPath(parsed.data.next));
+}
+
+const codeSchema = z.object({ code: z.string().trim().min(6, "Enter the 6-digit code").max(20) });
+
+export async function verifyCodeAction(_prev: LoginState, form: FormData): Promise<LoginState> {
+  const parsed = codeSchema.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter the 6-digit code" };
+  const res = await completeChallenge(parsed.data.code);
+  if (!res.ok) {
+    if (res.userId) await audit(res.userId, "login.code_failed", "user", res.userId, { throttled: /Too many/.test(res.error) });
+    if (res.restart) redirect("/login?expired=1");
+    return { error: res.error };
+  }
+  await createSession(res.userId);
+  await audit(res.userId, "login.success", "user", res.userId, { twoStep: true, ...(res.usedRecoveryCode ? { recoveryCode: true, recoveryCodesLeft: res.recoveryCodesLeft } : {}) });
+  // Running low on recovery codes: send them to Settings to make new ones.
+  redirect(res.usedRecoveryCode && res.recoveryCodesLeft <= 2 ? "/settings#two-step" : safeNextPath(res.next));
+}
+
+export async function cancelTwoStepAction() {
+  await cancelChallenge();
+  redirect("/login");
 }
 
 export async function logoutAction() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   await destroySession();
   if (user) await audit(user.id, "logout", "user", user.id);
   redirect("/login");

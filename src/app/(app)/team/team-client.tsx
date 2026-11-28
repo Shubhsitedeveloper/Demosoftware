@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { KeyRound, MoreHorizontal, Pencil, Plus, Power, RefreshCw, Target as TargetIcon, Copy } from "lucide-react";
-import { Dialog } from "@/components/ui/dialog";
+import { KeyRound, MoreHorizontal, Pencil, Plus, Power, RefreshCw, ShieldOff, Target as TargetIcon, Copy } from "lucide-react";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import { formatINR, relativeTime } from "@/lib/format";
 import {
   createUserAction,
   resetPasswordAction,
+  resetTwoStepAction,
   setActiveAction,
   updateTargetAction,
   updateUserAction,
@@ -32,6 +33,9 @@ export type TeamRow = {
   active: boolean;
   openLeads: number;
   lastLoginAt: string | null;
+  /** Still on the temporary password an admin set. */
+  mustChangePassword: boolean;
+  twoStep: boolean;
   approvals: number;
   earning: number;
   target: { callsPerDay: number; sales: number; earning: number; carried?: boolean } | null;
@@ -105,7 +109,7 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
         <Field label="Phone (optional)" htmlFor="u-phone" className="sm:col-span-2"><Input id="u-phone" name="phone" inputMode="tel" defaultValue={row?.phone ?? ""} maxLength={20} /></Field>
       </div>
       {!row && (
-        <Field label="Initial password" htmlFor="u-pw" hint="At least 10 characters, with letters and numbers. The user can change it later.">
+        <Field label="Initial password" htmlFor="u-pw" hint="At least 10 characters, with letters and numbers. The user must choose their own password when they first sign in.">
           <div className="flex gap-2">
             <Input id="u-pw" name="password" type={showPw ? "text" : "password"} required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" className="font-mono" />
             <Button type="button" variant="outline" onClick={() => { setPassword(genPassword()); setShowPw(true); }} aria-label="Generate a strong password">
@@ -132,7 +136,7 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
       open
       onClose={onDone}
       title="Reset password"
-      description={`Set a new password for ${row.name}. They will be signed out on all devices.`}
+      description={`Set a temporary password for ${row.name}. They will be signed out on all devices and asked to choose their own password when they next sign in.`}
       footer={
         <>
           <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
@@ -161,6 +165,28 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
       )}
     </form>
     </Dialog>
+  );
+}
+
+/** For a colleague who lost both their phone and their recovery codes. */
+function TwoStepOffDialog({ row, onDone }: { row: TeamRow; onDone: () => void }) {
+  const [pending, start] = useTransition();
+  return (
+    <ConfirmDialog
+      open
+      onClose={onDone}
+      danger
+      loading={pending}
+      title="Turn off two-step sign-in?"
+      description={`${row.name} will sign in with only their password and is signed out on all devices. Do this only after confirming with them in person or on a call that they lost their phone and recovery codes.`}
+      confirmLabel="Turn off"
+      onConfirm={() =>
+        start(async () => {
+          const res = await resetTwoStepAction(row.id);
+          if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
+        })
+      }
+    />
   );
 }
 
@@ -247,7 +273,7 @@ function DeactivateDialog({ row, rows, onDone }: { row: TeamRow; rows: TeamRow[]
 
 type ModalState =
   | { kind: "create" }
-  | { kind: "edit" | "reset" | "target" | "deactivate"; row: TeamRow }
+  | { kind: "edit" | "reset" | "target" | "deactivate" | "twostep"; row: TeamRow }
   | null;
 
 function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolean; meId: string; onOpen: (m: ModalState) => void }) {
@@ -282,6 +308,9 @@ function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolea
             <>
               <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "edit", row }); }}><Pencil className="h-4 w-4" /> Edit user</button>
               <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "reset", row }); }}><KeyRound className="h-4 w-4" /> Reset password</button>
+              {row.twoStep && row.id !== meId && (
+                <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "twostep", row }); }}><ShieldOff className="h-4 w-4" /> Turn off two-step sign-in</button>
+              )}
               {row.id !== meId && (
                 <button
                   className={`${item} ${row.active ? "text-danger" : "text-success"}`}
@@ -315,7 +344,13 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
   const [modal, setModal] = useState<ModalState>(null);
   const close = () => setModal(null);
   const status = (r: TeamRow) =>
-    !r.active ? <Badge tone="muted">Inactive</Badge> : <Badge tone="success" dot>Active</Badge>;
+    !r.active ? <Badge tone="muted">Inactive</Badge> : (
+      <span className="inline-flex flex-wrap gap-1.5">
+        <Badge tone="success" dot>Active</Badge>
+        {r.mustChangePassword && <Badge tone="warning">Temporary password</Badge>}
+        {r.twoStep && <Badge tone="info">Two-step</Badge>}
+      </span>
+    );
 
   return (
     <>
@@ -396,6 +431,7 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
       {modal?.kind === "reset" && <ResetForm row={modal.row} onDone={close} />}
       {modal?.kind === "target" && <TargetForm row={modal.row} onDone={close} />}
       {modal?.kind === "deactivate" && <DeactivateDialog row={modal.row} rows={rows} onDone={close} />}
+      {modal?.kind === "twostep" && <TwoStepOffDialog row={modal.row} onDone={close} />}
     </>
   );
 }

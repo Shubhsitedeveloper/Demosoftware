@@ -2,17 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { actionUser } from "@/lib/auth";
+import type { Prisma } from "@prisma/client";
+import { actionUser, type CurrentUser } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { db } from "@/lib/db";
 import { saleScope } from "@/lib/access";
+import { throttleCheck, throttleHit } from "@/lib/throttle";
 import { audit } from "@/lib/audit";
 import { SALE_STATUSES, SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
 import { rescoreLead } from "@/lib/leads";
 import { formatINR, monthLabel } from "@/lib/format";
 import { isDecided, normRef } from "@/lib/gromo-report";
-import { capEarning, clawbackAmount, nextSaleState, shareFor } from "@/lib/sales-core";
-import { lastApprovedEarning, monthKeyOf, paidInMonth, shareInMonth, syncLeadStatus } from "@/lib/sales";
+import { capEarning, planSaleChange, recoveryAfter, shareFor } from "@/lib/sales-core";
+import { lastApproval, monthKeyOf, paidInMonth, shareInMonth, syncLeadStatus } from "@/lib/sales";
 
 const schema = z.object({
   saleId: z.string().min(1).max(64),
@@ -29,7 +31,7 @@ const schema = z.object({
 });
 
 export type SaleUpdateResult =
-  | { done: true; status: SaleStatus; earning: number }
+  | { done: true; status: SaleStatus; earning: number; /** Set when an approval counts in an earlier month than this one. */ countedIn?: string }
   | { done: false; needsConfirm: string };
 
 export async function updateSaleStatus(input: z.infer<typeof schema>) {
@@ -74,34 +76,38 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     const wanted = normRef(data.reference);
     if (wanted && wanted !== sale.reference) {
       if (!isManager && sale.reference) throw new Error("This sale already has a reference. Ask your team leader to change it.");
-      const clash = await db.sale.findFirst({ where: { OR: [{ reference: { equals: wanted, mode: "insensitive" } }, { id: data.reference ?? "" }], NOT: { id: sale.id } }, select: { id: true } });
-      if (clash) throw new Error("This reference already belongs to another sale. Check the number and try again.");
-      reference = wanted;
+      reference = await checkReference(user, sale.id, wanted, data.reference ?? "", scope);
     }
 
-    // --- reversal of an approved sale -------------------------------------
-    const reversing = from === "APPROVED" && to !== "APPROVED";
-    const lowering = from === "APPROVED" && to === "APPROVED" && explicit != null && explicit < sale.earning;
+    // --- money: the same rules as the GroMo report import ------------------
+    const previous = to === "APPROVED" && from !== "APPROVED" && explicit == null ? await lastApproval(sale.id) : null;
+    const change = planSaleChange(sale, to, {
+      commission: sale.product.commission,
+      sharePercent: shareFor(sale.user),
+      earning: explicit,
+      lastEarning: previous?.earning,
+      lastApprovedAt: previous?.decidedAt,
+    });
+    const next = change.next;
+
+    // --- money taken back from a month the agent may already be paid for ----
     let clawback = 0;
-    if ((reversing || lowering) && sale.decidedAt) {
-      const month = monthKeyOf(sale.decidedAt);
-      const [share, paid] = await Promise.all([shareInMonth(sale.userId, month), paidInMonth(sale.userId, month)]);
-      const removed = reversing ? sale.agentPayout : sale.agentPayout - Math.round(((explicit ?? 0) * shareFor(sale.user)) / 100);
-      clawback = clawbackAmount(share, paid, removed);
+    const losses = change.moves.filter((m) => m.delta < 0);
+    if (losses.length) {
+      const owed = await Promise.all(
+        losses.map(async (m) => {
+          const [share, paid] = await Promise.all([shareInMonth(sale.userId, m.month), paidInMonth(sale.userId, m.month)]);
+          return { month: m.month, recover: recoveryAfter(share, paid, m.delta) };
+        }),
+      );
+      clawback = owed.reduce((n, o) => n + o.recover, 0);
       if (clawback > 0) {
-        const msg = `${sale.user.name} has already been paid for ${monthLabel(month)}. Changing this sale leaves ${formatINR(clawback)} overpaid, to be recovered from the agent.`;
+        const months = owed.filter((o) => o.recover > 0).map((o) => monthLabel(o.month)).join(", ");
+        const msg = `${sale.user.name} has already been paid for ${months}. Changing this sale leaves ${formatINR(clawback)} overpaid, to be recovered from the agent.`;
         if (!isAdmin) throw new Error(`${msg} Only the admin can make this change.`);
         if (!data.confirmClawback) return { done: false, needsConfirm: msg };
       }
     }
-
-    const lastEarning = to === "APPROVED" && from !== "APPROVED" && explicit == null ? await lastApprovedEarning(sale.id) : null;
-    const next = nextSaleState(sale, to, {
-      commission: sale.product.commission,
-      sharePercent: shareFor(sale.user),
-      earning: explicit,
-      lastEarning,
-    });
 
     const changed = statusChanged || next.earning !== sale.earning || reference !== undefined;
     if (!changed) return { done: true, status: to, earning: sale.earning };
@@ -139,11 +145,49 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
         to,
         earning: next.earning,
         ...(sale.earning > 0 && next.earning !== sale.earning ? { previousEarning: sale.earning } : {}),
+        // remembered so a later re-approval goes back to the month it was first counted in
+        ...(from === "APPROVED" && sale.decidedAt && (change.reversing || change.lowering) ? { previousDecidedAt: sale.decidedAt.toISOString() } : {}),
         ...(reference !== undefined ? { reference } : {}),
         ...(clawback > 0 ? { clawback } : {}),
+        ...(change.reversing || change.lowering || change.restoring ? { agentId: sale.userId, shareMoves: change.moves } : {}),
       }),
     ]);
     for (const p of ["/sales", "/earnings", "/leaderboard", "/dashboard", `/leads/${sale.leadId}`]) revalidatePath(p);
-    return { done: true, status: next.status, earning: next.earning };
+    const counted = change.restoring && next.decidedAt ? monthKeyOf(next.decidedAt) : null;
+    return { done: true, status: next.status, earning: next.earning, ...(counted && counted !== monthKeyOf(new Date()) ? { countedIn: monthLabel(counted) } : {}) };
   });
+}
+
+const REF_TRIES = 10;
+const REF_WINDOW = 60 * 60 * 1000;
+
+/**
+ * A reference can belong to one sale only. Only an admin or team leader is told
+ * where a clashing reference lives; an agent gets one answer whether it is on
+ * another of their own sales or on someone else's, and repeated clashes are
+ * capped, so the form cannot be used to test which references exist.
+ */
+async function checkReference(
+  user: CurrentUser,
+  saleId: string,
+  wanted: string,
+  typed: string,
+  scope: Prisma.SaleWhereInput,
+): Promise<string> {
+  const key = `sale-ref:${user.id}`;
+  const agent = user.role === "AGENT";
+  if (agent && !(await throttleCheck(key, REF_TRIES)).ok) throw new Error("Too many references could not be saved. Ask your team leader to add this one.");
+  const clash = await db.sale.findFirst({
+    where: { OR: [{ reference: { equals: wanted, mode: "insensitive" } }, { id: typed }], NOT: { id: saleId } },
+    select: { id: true },
+  });
+  if (!clash) return wanted;
+  await audit(user.id, "sale.reference_clash", "sale", saleId, { reference: wanted });
+  if (agent) {
+    await throttleHit(key, REF_WINDOW);
+    throw new Error("This reference cannot be saved on this sale. Check the number, or ask your team leader to add it.");
+  }
+  if (user.role === "ADMIN") throw new Error("This reference already belongs to another sale. Check the number and try again.");
+  const visible = await db.sale.findFirst({ where: { AND: [{ id: clash.id }, scope] }, select: { id: true } });
+  throw new Error(visible ? "This reference already belongs to another sale in your team. Check the number and try again." : "This reference already belongs to a sale outside your team. Ask the admin to check it.");
 }

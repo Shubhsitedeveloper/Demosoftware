@@ -207,6 +207,7 @@ export function CallingClient({ initialLead, initialProgress, initialRemaining, 
                   aiOn={aiOn}
                   shortcuts
                   submitLabel="Save & next"
+                  requireOutcome
                   onSubmit={(input) => advance(input)}
                 />
               </CardBody>

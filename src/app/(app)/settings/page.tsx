@@ -1,19 +1,19 @@
-import { cookies } from "next/headers";
-import { EyeOff, FileLock2, KeyRound, Lock, ShieldCheck, UserRound, Building2, MessageSquareText, Database, Monitor, UserX } from "lucide-react";
-import { requireUser, SESSION_COOKIE } from "@/lib/auth";
+import { EyeOff, FileLock2, KeyRound, Lock, ShieldCheck, UserRound, Building2, MessageSquareText, Database, Monitor, Smartphone, UserX } from "lucide-react";
+import { currentSessionHash, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { sha256 } from "@/lib/crypto";
+import { twoStepStatus } from "@/lib/two-step";
 import { getSetting } from "@/lib/settings";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/misc";
 import { ROLE_LABEL } from "@/lib/constants";
 import { ProfileForm, PasswordForm, SessionsCard, AgencyForm, TemplatesManager, PurgeForm, EraseCustomer } from "./settings-client";
+import { TwoStepCard } from "./two-step-client";
 
 export const metadata = { title: "Settings" };
 
-function Section({ icon: Icon, title, description, children }: { icon: typeof Lock; title: string; description: string; children: React.ReactNode }) {
+function Section({ icon: Icon, title, description, children, id }: { icon: typeof Lock; title: string; description: string; children: React.ReactNode; id?: string }) {
   return (
-    <Card>
+    <Card id={id} className={id ? "scroll-mt-20" : undefined}>
       <CardHeader
         title={<span className="flex items-center gap-2"><Icon className="h-4 w-4 text-fg-subtle" aria-hidden />{title}</span>}
         description={description}
@@ -26,11 +26,11 @@ function Section({ icon: Icon, title, description, children }: { icon: typeof Lo
 export default async function SettingsPage() {
   const user = await requireUser();
   const isAdmin = user.role === "ADMIN";
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const currentHash = token ? sha256(token) : "";
-  const [me, sessions] = await Promise.all([
+  const [me, sessions, twoStep, currentHash] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: user.id }, select: { name: true, phone: true, email: true } }),
     db.session.findMany({ where: { userId: user.id, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } }),
+    twoStepStatus(user.id),
+    currentSessionHash(),
   ]);
   const admin = isAdmin
     ? await Promise.all([
@@ -51,6 +51,13 @@ export default async function SettingsPage() {
         <Section icon={KeyRound} title="Change password" description="Changing it signs you out on all other devices">
           <PasswordForm />
         </Section>
+        {(isAdmin || twoStep.enabled) && (
+          <div className="min-w-0 lg:col-span-2">
+            <Section id="two-step" icon={Smartphone} title="Two-step sign-in" description="Ask for a code from an authenticator app after your password">
+              <TwoStepCard enabled={twoStep.enabled} enabledAt={twoStep.enabledAt?.toISOString() ?? null} recoveryCodesLeft={twoStep.recoveryCodesLeft} />
+            </Section>
+          </div>
+        )}
         <div className="min-w-0 lg:col-span-2">
           <Section icon={Monitor} title="Active devices" description="Devices where you are signed in">
             <SessionsCard

@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import Papa from "papaparse";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, RefreshCw, Upload, AlertTriangle, ShieldAlert } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, RefreshCw, Upload, AlertTriangle, ShieldAlert, Plus } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/input";
@@ -12,8 +12,10 @@ import { Badge } from "@/components/ui/badge";
 import { Table, Stat } from "@/components/ui/misc";
 import { SALE_STATUSES, SALE_STATUS_LABEL, SALE_STATUS_TONE, type SaleStatus } from "@/lib/constants";
 import { detectReportColumns, type ReportField } from "@/lib/report-columns";
-import { formatINR, formatNum, plural } from "@/lib/format";
+import { formatINR, formatNum, monthKey, monthLabel, plural } from "@/lib/format";
+import { totalsGap, type Totals } from "@/lib/gromo-report";
 import { applyReport, previewReport, type Preview, type ReportRow } from "./actions";
+import { CreateSaleDialog } from "./create-sale-dialog";
 
 const FIELDS: { key: ReportField; label: string; hint: string }[] = [
   { key: "reference", label: "GroMo reference / Application ID", hint: "Most reliable match" },
@@ -26,7 +28,7 @@ const FIELDS: { key: ReportField; label: string; hint: string }[] = [
 type FieldKey = ReportField;
 type Choice = SaleStatus | "SKIP";
 
-const EARNING_FROM = { report: "from report", kept: "kept as is", card: "card commission" } as const;
+const EARNING_FROM = { report: "from report", kept: "kept as is", restored: "amount before reversal", card: "card commission" } as const;
 
 export function ReportImport() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -38,6 +40,9 @@ export function ReportImport() {
   const [done, setDone] = useState<{ updated: number; unchanged: number; held: number; unmatched: number; corrections: number } | null>(null);
   const [statusMap, setStatusMap] = useState<Record<string, Choice>>({});
   const [allowCorrections, setAllowCorrections] = useState(false);
+  /** Unmatched rows the admin turned into sales in this session (row number → sale id). */
+  const [created, setCreated] = useState<Record<number, string>>({});
+  const [creating, setCreating] = useState<number | null>(null);
   const [pending, start] = useTransition();
 
   const onFile = (file: File) => {
@@ -57,6 +62,7 @@ export function ReportImport() {
         setMap(detectReportColumns(hs));
         setStatusMap({});
         setAllowCorrections(false);
+        setCreated({});
       },
       error: () => toast.error("Could not read the file"),
     });
@@ -73,6 +79,7 @@ export function ReportImport() {
   );
 
   const canPreview = !!map.status && (!!map.reference || !!map.phone);
+  const thisMonth = monthKey();
 
   const runPreview = (sm: Record<string, Choice>, allow: boolean) =>
     start(async () => {
@@ -98,6 +105,7 @@ export function ReportImport() {
     setFileName("");
     setStatusMap({});
     setAllowCorrections(false);
+    setCreated({});
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -200,6 +208,10 @@ export function ReportImport() {
               <Stat label="Not matched" value={formatNum(preview.unmatched.length)} tone="danger" />
             </div>
 
+            <TotalsTable totals={preview.totals} />
+
+            {preview.clawbacks.length > 0 && <ClawbackTable rows={preview.clawbacks} />}
+
             {preview.unknownStatuses.length > 0 && (
               <div className="rounded-xl border border-warning/40 bg-warning-soft/60 p-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden /> Statuses we do not recognise</h3>
@@ -255,10 +267,11 @@ export function ReportImport() {
                             {m.from !== m.to && <span className="text-xs text-fg-muted">{SALE_STATUS_LABEL[m.from]} → </span>}
                             <Badge tone={SALE_STATUS_TONE[m.to]}>{SALE_STATUS_LABEL[m.to]}</Badge>
                             {m.correction && <Badge tone="warning" className="ml-1">Correction</Badge>}
-                            {m.removes > 0 && <span className="mt-0.5 block text-xs text-danger">Takes {formatINR(m.removes)} off {m.agent}&apos;s earnings. If already paid, it will show as overpaid.</span>}
+                            {m.removes > 0 && <span className="tnum mt-0.5 block text-xs font-medium text-danger">−{formatINR(m.removes)} from {m.agent}&apos;s earnings</span>}
                           </td>
                           <td className="tnum text-right whitespace-nowrap">
                             {m.earning != null ? <>{formatINR(m.earning)} <span className="text-xs text-fg-muted">({m.earningFrom ? EARNING_FROM[m.earningFrom] : ""})</span></> : "—"}
+                            {m.countsIn && m.countsIn !== thisMonth && <span className="block text-xs text-warning">Counts in {monthLabel(m.countsIn)}</span>}
                           </td>
                           <td><Badge tone={m.by === "reference" ? "success" : "info"}>{m.by === "reference" ? "Reference" : "Mobile"}</Badge></td>
                         </tr>
@@ -298,7 +311,7 @@ export function ReportImport() {
                 <h3 className="mb-2 text-sm font-semibold text-danger">Not matched (not changed)</h3>
                 <div className="overflow-hidden rounded-xl border border-border">
                   <Table>
-                    <thead className="bg-surface-2"><tr><th scope="col">Row</th><th scope="col">Reference</th><th scope="col">Mobile</th><th scope="col">Status in file</th><th scope="col">Reason</th></tr></thead>
+                    <thead className="bg-surface-2"><tr><th scope="col">Row</th><th scope="col">Reference</th><th scope="col">Mobile</th><th scope="col">Status in file</th><th scope="col">Reason</th><th scope="col"><span className="sr-only">Action</span></th></tr></thead>
                     <tbody>
                       {preview.unmatched.slice(0, 200).map((u) => (
                         <tr key={u.row}>
@@ -307,6 +320,15 @@ export function ReportImport() {
                           <td className="tnum">{u.phoneLast4 ? `XXXXXX${u.phoneLast4}` : "—"}</td>
                           <td className="text-fg-muted">{u.status || "—"}</td>
                           <td className="text-fg-muted">{u.reason}</td>
+                          <td className="text-right whitespace-nowrap">
+                            {created[u.row] ? (
+                              <Badge tone="success">Sale created</Badge>
+                            ) : u.creatable ? (
+                              <Button size="sm" variant="outline" onClick={() => setCreating(u.row)} disabled={pending}>
+                                <Plus className="h-3.5 w-3.5" aria-hidden /> Create sale
+                              </Button>
+                            ) : null}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -319,7 +341,105 @@ export function ReportImport() {
         </Card>
       )}
 
+      {creating != null && rows[creating - 2] && (
+        <CreateSaleDialog
+          key={creating}
+          rowNumber={creating}
+          row={rows[creating - 2]}
+          options={{ statusMap }}
+          onClose={() => setCreating(null)}
+          onCreated={(saleId) => {
+            setCreated((c) => ({ ...c, [creating]: saleId }));
+            setCreating(null);
+          }}
+        />
+      )}
+
       <Link href="/sales" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-fg"><ArrowLeft className="h-4 w-4" aria-hidden /> Back to sales</Link>
+    </div>
+  );
+}
+
+const BUCKETS = [
+  { key: "approved", label: "Approved" },
+  { key: "pending", label: "Pending" },
+  { key: "rejected", label: "Rejected" },
+] as const;
+
+/** Report totals next to the CRM's, so the admin sees the gap before applying. */
+function TotalsTable({ totals }: { totals: Preview["totals"] }) {
+  const gap = totalsGap(totals.report, totals.crmAfter);
+  const cell = (t: Totals, b: (typeof BUCKETS)[number]["key"]) => (
+    <>
+      {formatNum(t[b].count)}
+      {b === "approved" && <span className="block text-xs text-fg-muted">{formatINR(t[b].payout)}</span>}
+    </>
+  );
+  const signed = (n: number, money = false) => (n === 0 ? "—" : `${n > 0 ? "+" : "−"}${money ? formatINR(Math.abs(n)) : formatNum(Math.abs(n))}`);
+  return (
+    <div>
+      <h3 className="mb-1 text-sm font-semibold">Report vs CRM</h3>
+      <p className="mb-2 text-sm text-fg-muted">Counts and GroMo payout (approvals only). The CRM columns cover the sales this report matched. A gap that remains after applying is usually rows with no sale in the CRM, or rows held back.</p>
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <Table>
+          <thead className="bg-surface-2">
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col" className="text-right">In report</th>
+              <th scope="col" className="text-right">No sale in CRM</th>
+              <th scope="col" className="text-right">CRM now</th>
+              <th scope="col" className="text-right">CRM after applying</th>
+              <th scope="col" className="text-right">Gap left</th>
+            </tr>
+          </thead>
+          <tbody className="tnum">
+            {BUCKETS.map((b) => (
+              <tr key={b.key}>
+                <th scope="row" className="text-left font-medium">{b.label}</th>
+                <td className="text-right">{cell(totals.report, b.key)}</td>
+                <td className="text-right">{cell(totals.notInCrm, b.key)}</td>
+                <td className="text-right">{cell(totals.crmNow, b.key)}</td>
+                <td className="text-right">{cell(totals.crmAfter, b.key)}</td>
+                <td className={`text-right ${gap[b.key].count || gap[b.key].payout ? "text-warning" : "text-fg-muted"}`}>
+                  {signed(gap[b.key].count)}
+                  {b.key === "approved" && gap[b.key].payout !== 0 && <span className="block text-xs">{signed(gap[b.key].payout, true)}</span>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+/** Agent share this report takes back, per agent and month, shown as negative amounts. */
+function ClawbackTable({ rows }: { rows: Preview["clawbacks"] }) {
+  const recover = rows.reduce((n, r) => n + r.recover, 0);
+  return (
+    <div className="rounded-xl border border-danger/40 bg-danger-soft/40 p-4">
+      <h3 className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-danger" aria-hidden /> Earnings taken back from agents</h3>
+      <p className="mt-1 text-sm text-fg-muted">
+        Applying reverses or lowers approved sales. {recover > 0 ? <>Some of it was already paid: <span className="font-medium text-fg">{formatINR(recover)}</span> will show as overpaid on the payout sheet, to be recovered.</> : "None of it has been paid out yet."}
+      </p>
+      <div className="mt-3 overflow-x-auto rounded-xl border border-border bg-surface">
+        <Table>
+          <thead className="bg-surface-2">
+            <tr><th scope="col">Agent</th><th scope="col">Month</th><th scope="col" className="text-right">Earnings change</th><th scope="col" className="text-right">Paid for month</th><th scope="col" className="text-right">To recover</th></tr>
+          </thead>
+          <tbody className="tnum">
+            {rows.map((r) => (
+              <tr key={`${r.agentId}-${r.month}`}>
+                <td className="font-medium">{r.agent}</td>
+                <td className="text-fg-muted">{monthLabel(r.month)}</td>
+                <td className="text-right font-medium text-danger">−{formatINR(r.removed)}</td>
+                <td className="text-right text-fg-muted">{formatINR(r.paid)}</td>
+                <td className={`text-right ${r.recover > 0 ? "font-medium text-danger" : "text-fg-muted"}`}>{r.recover > 0 ? `−${formatINR(r.recover)}` : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
     </div>
   );
 }

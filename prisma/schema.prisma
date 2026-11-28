@@ -26,10 +26,20 @@ model User {
   leader        User?     @relation("Team", fields: [leaderId], references: [id])
   members       User[]    @relation("Team")
   lastLoginAt   DateTime?
+  // Set when an admin creates the user or resets their password: they must pick their own before using the app.
+  mustChangePassword Boolean  @default(false)
+  passwordChangedAt  DateTime?
+  // Two-step sign-in (TOTP). Secrets are AES-256-GCM encrypted; recovery codes are keyed hashes.
+  totpSecretEnc      String?   // active secret, set once confirmed with a code
+  totpPendingEnc     String?   // secret being set up, not yet confirmed
+  totpEnabledAt      DateTime?
+  totpLastStep       Int?      // last accepted 30-second step, so a code works only once
+  recoveryCodes      String[]  @default([])
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   sessions      Session[]
+  loginChallenges LoginChallenge[]
   leads         Lead[]       @relation("AssignedLeads")
   activities    Activity[]
   sales         Sale[]
@@ -49,6 +59,21 @@ model Session {
   userAgent String?
   createdAt DateTime @default(now())
   lastSeenAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Password accepted, waiting for the two-step code. Short-lived; the cookie holds the token, this holds its hash.
+model LoginChallenge {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  next      String?
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
 
   @@index([userId])
   @@index([expiresAt])

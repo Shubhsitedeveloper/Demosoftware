@@ -161,7 +161,7 @@ export function LeadTable({ rows, canBulk, agents, total, filter, showAgent = tr
             <Link href={`/leads/${r.id}`} prefetch={false} className="min-w-0 flex-1 p-3.5 active:opacity-70">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-fg">{r.name}</p>
+                  <p className="font-medium break-words text-fg">{r.name}</p>
                   <p className="tnum text-xs text-fg-subtle">{r.phone}</p>
                 </div>
                 <ScoreBadge label={r.scoreLabel} score={r.score} />

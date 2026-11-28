@@ -60,10 +60,10 @@ export function CallButtons({ leadId, dnc, consent = true, size = "lg" }: { lead
 
 function Row({ icon: Icon, label, value }: { icon: typeof User; label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 py-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2">
       <Icon className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
       <span className="w-24 shrink-0 text-[13px] text-fg-muted">{label}</span>
-      <span className="tnum min-w-0 text-sm font-medium break-words text-fg">{value ?? "—"}</span>
+      <span className="tnum min-w-0 flex-1 basis-32 text-sm font-medium break-words text-fg">{value ?? "—"}</span>
     </div>
   );
 }
@@ -120,10 +120,10 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
   const st = lead.status as LeadStatus;
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-start gap-3 p-5 pb-4">
+      <div className="flex flex-wrap items-start gap-3 p-5 pb-4">
         <Avatar name={lead.name} className="h-11 w-11 text-sm" />
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-semibold tracking-tight">{lead.name}</h1>
+        <div className="min-w-0 flex-1 basis-32">
+          <h1 className="text-lg font-semibold tracking-tight break-words">{lead.name}</h1>
           <p className="tnum text-sm text-fg-muted">{lead.phone}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             <Badge tone={LEAD_STATUS_TONE[st] ?? "neutral"}>{LEAD_STATUS_LABEL[st] ?? lead.status}</Badge>

@@ -13,6 +13,7 @@ import { TrendChart } from "@/components/charts/trend-chart";
 import { BarList } from "@/components/charts/bar-list";
 import { Funnel } from "@/components/charts/funnel";
 import { adminSetup, agentDashboard, teamDashboard, teamToday } from "./_data";
+import { agentEarningsHref, agentLeadsHref, teamTodayLabel } from "./drill";
 
 export const metadata = { title: "Dashboard" };
 
@@ -23,9 +24,8 @@ function greeting() {
 const todayLabel = () =>
   new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long" }).format(new Date());
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
+export default async function DashboardPage() {
   const user = await requireUser();
-  const { denied } = await searchParams;
   return (
     <div className="animate-in">
       <PageHeader
@@ -48,11 +48,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           )
         }
       />
-      {denied && (
-        <p className="mb-4 rounded-xl bg-warning-soft px-4 py-2.5 text-sm text-warning" role="status">
-          You do not have permission to view that page.
-        </p>
-      )}
       {user.role === "AGENT" ? <AgentView user={user} /> : <TeamView user={user} />}
     </div>
   );
@@ -127,8 +122,8 @@ async function AgentView({ user }: { user: CurrentUser }) {
                   <Link href={`/leads/${l.id}`} prefetch={false} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/60">
                     <Avatar name={l.name} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{l.name}</p>
-                      <p className="truncate text-xs text-fg-muted">
+                      <p className="text-sm font-medium break-words">{l.name}</p>
+                      <p className="text-xs text-fg-muted">
                         {l.city ?? "—"} · {l.scoreReason?.split(" · ")[0] ?? ""}
                       </p>
                     </div>
@@ -189,27 +184,51 @@ async function TeamView({ user }: { user: CurrentUser }) {
         </div>
       </div>
 
-      <Card className="mb-5">
-        <CardHeader title="Team today" description="Calls, connected calls and links since midnight, and follow-ups that are overdue right now" />
+      <Card>
+        <CardHeader title="Team today" description="Calls, connected calls and links since midnight, and follow-ups that are overdue right now. Tap an agent to open their leads." />
         <CardBody className="px-0">
           {todayRows.length === 0 ? (
             <div className="px-5"><EmptyState title="No active agents yet" description="Add your team on the Team page to see their day here." /></div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
+            <>
+              {/* Phones: one card per agent, so every number stays on screen. */}
+              <ul className="divide-y divide-border border-t border-border sm:hidden">
+                {todayRows.map((r) => (
+                  <li key={r.id}>
+                    <Link href={agentLeadsHref(r.id)} prefetch={false} aria-label={teamTodayLabel(r)} className="flex items-center gap-3 px-5 py-3 hover:bg-surface-2/60">
+                      <Avatar name={r.name} />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium break-words">{r.name}</p>
+                        <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-fg-muted">
+                          <div className="flex gap-1"><dt>Calls</dt><dd className="tnum font-medium text-fg">{formatNum(r.calls)}{r.target ? <span className="font-normal text-fg-subtle"> / {r.target}</span> : null}</dd></div>
+                          <div className="flex gap-1"><dt>Connected</dt><dd className="tnum font-medium text-fg">{formatNum(r.connected)}</dd></div>
+                          <div className="flex gap-1"><dt>Links</dt><dd className="tnum font-medium text-fg">{formatNum(r.links)}</dd></div>
+                          <div className="flex gap-1"><dt>Overdue</dt><dd className={`tnum font-medium ${r.overdue > 0 ? "text-danger" : "text-fg"}`}>{formatNum(r.overdue)}</dd></div>
+                        </dl>
+                      </div>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Table className="hidden sm:block">
                 <thead>
                   <tr>
                     <th scope="col">Agent</th>
-                    <th scope="col" className="text-right">Calls</th>
-                    <th scope="col" className="text-right">Connected</th>
-                    <th scope="col" className="text-right">Links</th>
-                    <th scope="col" className="text-right">Overdue</th>
+                    <th scope="col" className="text-right!">Calls</th>
+                    <th scope="col" className="text-right!">Connected</th>
+                    <th scope="col" className="text-right!">Links</th>
+                    <th scope="col" className="text-right!">Overdue</th>
                   </tr>
                 </thead>
                 <tbody>
                   {todayRows.map((r) => (
                     <tr key={r.id}>
-                      <td className="max-w-[9rem] truncate font-medium">{r.name}</td>
+                      <th scope="row" className="p-0! text-left font-medium">
+                        <Link href={agentLeadsHref(r.id)} prefetch={false} aria-label={teamTodayLabel(r)} className="flex min-h-11 items-center px-4 py-2 text-sm text-fg break-words whitespace-normal hover:text-primary hover:underline">
+                          {r.name}
+                        </Link>
+                      </th>
                       <td className="tnum text-right">
                         {formatNum(r.calls)}
                         {r.target ? <span className="text-fg-subtle"> / {r.target}</span> : null}
@@ -221,7 +240,7 @@ async function TeamView({ user }: { user: CurrentUser }) {
                   ))}
                 </tbody>
               </Table>
-            </div>
+            </>
           )}
         </CardBody>
       </Card>
@@ -281,14 +300,16 @@ async function TeamView({ user }: { user: CurrentUser }) {
             {d.leaderboard.length ? (
               <ol className="space-y-2">
                 {d.leaderboard.map((a, i) => (
-                  <li key={a.id} className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-2">
-                    <span className={`tnum grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${i === 0 ? "bg-warning-soft text-warning" : "bg-surface-2 text-fg-muted"}`}>
-                      {i === 0 ? <Trophy className="h-3.5 w-3.5" aria-label="Rank 1" /> : i + 1}
-                    </span>
-                    <Avatar name={a.name} />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{a.name}</span>
-                    <span className="tnum hidden text-xs text-fg-muted sm:inline">{a.approvals} approved</span>
-                    <span className="tnum shrink-0 text-right text-sm font-semibold">{formatINR(a.earning)}</span>
+                  <li key={a.id}>
+                    <Link href={agentEarningsHref(a.id)} prefetch={false} className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-2 py-2 hover:bg-surface-2/60">
+                      <span className={`tnum grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${i === 0 ? "bg-warning-soft text-warning" : "bg-surface-2 text-fg-muted"}`}>
+                        {i === 0 ? <Trophy className="h-3.5 w-3.5" aria-label="Rank 1" /> : i + 1}
+                      </span>
+                      <Avatar name={a.name} />
+                      <span className="min-w-0 flex-1 basis-24 text-sm font-medium break-words">{a.name}</span>
+                      <span className="tnum hidden text-xs text-fg-muted sm:inline">{a.approvals} approved</span>
+                      <span className="tnum ml-auto text-right text-sm font-semibold">{formatINR(a.earning)}</span>
+                    </Link>
                   </li>
                 ))}
               </ol>
@@ -300,7 +321,17 @@ async function TeamView({ user }: { user: CurrentUser }) {
         <Card>
           <CardHeader title="Lead source performance" description="Which lead sources convert to approvals most often" />
           <CardBody className="px-0">
-            <Table>
+            {/* Phones: one row per source with the numbers underneath, so nothing is cut off. */}
+            <ul className="divide-y divide-border border-t border-border sm:hidden">
+              {d.sources.map((s) => (
+                <li key={s.name} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-5 py-3">
+                  <span className="min-w-0 text-sm font-medium break-words">{s.name}</span>
+                  <span className="tnum text-sm font-semibold">{s.rate}%</span>
+                  <span className="tnum basis-full text-xs text-fg-muted">{plural(s.approved, "approval")} from {plural(s.leads, "lead")}</span>
+                </li>
+              ))}
+            </ul>
+            <Table className="hidden sm:block">
               <thead>
                 <tr>
                   <th scope="col">Source</th>
@@ -312,7 +343,7 @@ async function TeamView({ user }: { user: CurrentUser }) {
               <tbody>
                 {d.sources.map((s) => (
                   <tr key={s.name}>
-                    <td className="font-medium">{s.name}</td>
+                    <th scope="row" className="text-left font-medium break-words whitespace-normal! text-fg! text-sm!">{s.name}</th>
                     <td className="tnum text-right">{s.leads}</td>
                     <td className="tnum text-right">{s.approved}</td>
                     <td className="tnum text-right">{s.rate}%</td>

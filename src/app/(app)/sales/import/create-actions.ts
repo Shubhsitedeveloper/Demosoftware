@@ -1,0 +1,244 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { Prisma } from "@prisma/client";
+import { actionUser } from "@/lib/auth";
+import { run } from "@/lib/action";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { normalizePhone } from "@/lib/phone";
+import { createLead, phoneHash, rescoreLead } from "@/lib/leads";
+import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
+import { bestProduct, maskedPhoneHint, normRef, parseAmount, parseReportDate, resolveStatus } from "@/lib/gromo-report";
+import { nextSaleState, shareFor } from "@/lib/sales-core";
+import { syncLeadStatus } from "@/lib/sales";
+import { optionsSchema, rowSchema, type ReportOptions, type ReportRow } from "./schema";
+
+/**
+ * "Create sale from this row": a report row that GroMo paid (or rejected) but that
+ * has no sale in the CRM. The admin picks the agent, the card and the customer;
+ * applying the same row again finds the sale it created instead of adding a second one.
+ */
+
+type Parsed = {
+  to: SaleStatus;
+  /** GroMo payout in the report (approvals only); null = not given, the card commission is used. */
+  explicit: number | null;
+  reference: string;
+  date: Date | null;
+  phone: string | null;
+  hint: string | null;
+};
+
+function parseRow(row: ReportRow, options: ReportOptions): Parsed {
+  const r = rowSchema.parse(row);
+  const resolved = resolveStatus(r.status, optionsSchema.parse(options).statusMap);
+  if (resolved === "empty" || resolved === "unknown" || resolved === "skip") throw new Error("This row's status is not recognised. Choose what it means and preview again.");
+  const paid = parseAmount(r.payout);
+  if (resolved === "APPROVED" && r.payout.trim() && paid == null) throw new Error("This row's payout could not be read as an amount.");
+  const phone = normalizePhone(r.phone);
+  const reference = normRef(r.reference);
+  const hint = phone ? phone.slice(-4) : maskedPhoneHint(r.phone);
+  if (!reference && !phone && !hint) throw new Error("This row has no reference or mobile number, so it cannot be matched later.");
+  return {
+    to: resolved,
+    explicit: resolved === "APPROVED" && paid != null && paid > 0 ? paid : null,
+    reference: reference.slice(0, 80),
+    date: parseReportDate(r.date),
+    phone,
+    hint,
+  };
+}
+
+/** A sale already holding this reference (any spelling), if there is one. */
+async function saleWithReference(reference: string, tx: Prisma.TransactionClient | typeof db = db) {
+  if (!reference) return null;
+  return tx.sale.findFirst({ where: { reference: { equals: reference, mode: "insensitive" } }, select: { id: true, leadId: true } });
+}
+
+export type CreateChoices = {
+  status: SaleStatus;
+  payout: number | null;
+  reference: string;
+  /** The row's reference is already on a sale: nothing to create. */
+  existingSaleId: string | null;
+  agents: { id: string; name: string; direct: boolean }[];
+  products: { id: string; label: string; commission: number }[];
+  /** Best guess from the card name in the row. */
+  productId: string | null;
+  /** Customers this row may belong to (exact mobile match, or the last 4 digits of a masked number). */
+  leads: { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean }[];
+  /** The row has a full mobile number that is not in the CRM yet: a minimal lead can be created. */
+  canCreateLead: boolean;
+};
+
+const LEAD_CHOICES = 20;
+
+export async function saleFromRowChoices(row: ReportRow, options: ReportOptions = {}) {
+  return run(async (): Promise<CreateChoices> => {
+    await actionUser(["ADMIN"]);
+    const p = parseRow(row, options);
+    const r = rowSchema.parse(row);
+    const [existing, agents, products, leads] = await Promise.all([
+      saleWithReference(p.reference),
+      db.user.findMany({ where: { active: true }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } }),
+      db.product.findMany({ where: { active: true }, select: { id: true, name: true, bank: true, commission: true }, orderBy: [{ bank: "asc" }, { name: "asc" }] }),
+      p.phone
+        ? db.lead.findMany({ where: { phoneHash: phoneHash(p.phone) }, select: { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } } })
+        : p.hint
+          ? db.lead.findMany({
+              where: { phoneLast4: p.hint },
+              select: { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } } },
+              orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+              take: LEAD_CHOICES,
+            })
+          : Promise.resolve([]),
+    ]);
+    return {
+      status: p.to,
+      payout: p.explicit,
+      reference: p.reference,
+      existingSaleId: existing?.id ?? null,
+      agents: agents.map((a) => ({ id: a.id, name: a.role === "ADMIN" ? `${a.name} (agency direct)` : a.name, direct: a.role === "ADMIN" })),
+      products: products.map((x) => ({ id: x.id, label: `${x.bank} ${x.name}`, commission: x.commission })),
+      productId: bestProduct(r.product, products)?.id ?? null,
+      leads: leads.map((l) => ({ id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact: !!p.phone })),
+      canCreateLead: !!p.phone && leads.length === 0,
+    };
+  });
+}
+
+const createSchema = z.object({
+  agentId: z.string().min(1, "Choose the agent").max(64),
+  productId: z.string().min(1, "Choose the card").max(64),
+  /** Empty = create a minimal lead from the row's mobile number. */
+  leadId: z.string().max(64).optional(),
+});
+
+export type CreateResult = { saleId: string; duplicate: boolean; leadCreated: boolean };
+
+export async function createSaleFromRow(row: ReportRow, options: ReportOptions, input: z.input<typeof createSchema>) {
+  return run(async (): Promise<CreateResult> => {
+    const user = await actionUser(["ADMIN"]);
+    const p = parseRow(row, options);
+    const data = createSchema.parse(input);
+
+    // Applied twice (double click, second tab, same file next month): the first sale stands.
+    const already = await saleWithReference(p.reference);
+    if (already) return { saleId: already.id, duplicate: true, leadCreated: false };
+
+    const [agent, product] = await Promise.all([
+      db.user.findFirst({ where: { id: data.agentId, active: true }, select: { id: true, name: true, role: true, payoutShare: true } }),
+      db.product.findUnique({ where: { id: data.productId }, select: { id: true, name: true, bank: true, commission: true } }),
+    ]);
+    if (!agent) throw new Error("Agent not found or inactive");
+    if (!product) throw new Error("Card not found");
+
+    // ---- the customer --------------------------------------------------------
+    let leadId: string;
+    let leadCreated = false;
+    if (data.leadId) {
+      const lead = await db.lead.findUnique({ where: { id: data.leadId }, select: { id: true, phoneHash: true, phoneLast4: true } });
+      if (!lead) throw new Error("Customer not found");
+      // The row's own mobile number decides who the customer is; the admin cannot attach it to someone else.
+      if (p.phone ? lead.phoneHash !== phoneHash(p.phone) : p.hint ? lead.phoneLast4 !== p.hint : false) {
+        throw new Error("This customer's mobile number does not match the report row.");
+      }
+      leadId = lead.id;
+    } else {
+      if (!p.phone) throw new Error("Choose the customer. The row has no full mobile number to create one from.");
+      const existing = await db.lead.findUnique({ where: { phoneHash: phoneHash(p.phone) }, select: { id: true } });
+      if (existing) leadId = existing.id;
+      else {
+        const created = await createLead(
+          { name: `GroMo customer ${p.phone.slice(-4)}`, phone: p.phone, source: "GroMo report", assignedToId: agent.role === "ADMIN" ? null : agent.id },
+          user,
+          false,
+        );
+        if (!created.ok) {
+          if (created.reason === "suppressed") throw new Error("This number is on the Do-Not-Call list, so no lead can be created for it. Record the sale on an existing customer.");
+          if (created.reason !== "duplicate" || !created.existingId) throw new Error("Could not create the customer from this row.");
+          leadId = created.existingId; // created a moment ago by a second click
+        } else {
+          leadId = created.id;
+          leadCreated = true;
+        }
+      }
+    }
+
+    // ---- the sale ------------------------------------------------------------
+    const now = new Date();
+    const next = nextSaleState({ status: "LINK_SENT", earning: 0, appliedAt: null, decidedAt: null }, p.to, {
+      commission: product.commission,
+      sharePercent: shareFor(agent),
+      earning: p.explicit,
+      date: p.date,
+      now,
+    });
+    let saleId: string;
+    try {
+      saleId = await db.$transaction(
+        async (tx) => {
+          if (await saleWithReference(p.reference, tx)) throw new Duplicate();
+          const same = await tx.sale.findUnique({ where: { leadId_productId: { leadId, productId: product.id } }, select: { id: true, reference: true } });
+          if (same) {
+            if (!p.reference || normRef(same.reference) === p.reference) throw new Duplicate();
+            throw new Error(
+              same.reference
+                ? "This customer already has a sale for this card with a different reference. Check it in Sales."
+                : "This customer already has a sale for this card. Add the reference to it in Sales and import the report again.",
+            );
+          }
+          const sale = await tx.sale.create({
+            data: {
+              leadId,
+              productId: product.id,
+              userId: agent.id,
+              status: next.status,
+              earning: next.earning,
+              agentPayout: next.agentPayout,
+              appliedAt: next.appliedAt,
+              decidedAt: next.decidedAt,
+              sentAt: p.date ?? now,
+              reference: p.reference || null,
+              source: "REPORT",
+            },
+            select: { id: true },
+          });
+          await tx.activity.create({
+            data: { leadId, userId: user.id, type: "STATUS", note: `GroMo report: ${product.bank} ${product.name} recorded as ${SALE_STATUS_LABEL[next.status]}` },
+          });
+          await syncLeadStatus(leadId, tx);
+          return sale.id;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (e) {
+      // A second click racing the first one loses and simply returns the first sale.
+      const race = e instanceof Duplicate || (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2002" || e.code === "P2034"));
+      if (!race) throw e;
+      const first =
+        (await saleWithReference(p.reference)) ??
+        (await db.sale.findUnique({ where: { leadId_productId: { leadId, productId: product.id } }, select: { id: true } }));
+      if (!first) throw new Error("Another change was being saved at the same time. Please try again.");
+      return { saleId: first.id, duplicate: true, leadCreated };
+    }
+
+    await Promise.all([
+      rescoreLead(leadId),
+      audit(user.id, "sale.report_create", "sale", saleId, {
+        leadId,
+        status: next.status,
+        earning: next.earning,
+        agentId: agent.id,
+        ...(p.reference ? { reference: p.reference } : {}),
+        ...(leadCreated ? { leadCreated: true } : {}),
+      }),
+    ]);
+    for (const path of ["/sales", "/earnings", "/leaderboard", "/dashboard", "/leads"]) revalidatePath(path);
+    return { saleId, duplicate: false, leadCreated };
+  });
+}
+
+class Duplicate extends Error {}
