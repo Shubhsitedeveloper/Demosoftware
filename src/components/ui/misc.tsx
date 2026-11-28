@@ -24,9 +24,9 @@ export function Stat({ label, value, sub, icon: Icon, tone = "primary", trend }:
     danger: "bg-danger-soft text-danger",
   }[tone];
   return (
-    <div className="rounded-2xl border border-border bg-surface p-4 shadow-card">
+    <div className="min-w-0 rounded-2xl border border-border bg-surface p-4 shadow-card">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[13px] font-medium text-fg-muted">{label}</p>
+        <p className="line-clamp-2 text-[13px] leading-snug font-medium text-fg-muted">{label}</p>
         {Icon && (
           <span className={cn("grid h-8 w-8 place-items-center rounded-lg", toneCls)}>
             <Icon className="h-4 w-4" aria-hidden />
@@ -70,7 +70,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
   return (
     <span
       className={cn("inline-grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold text-white", className)}
-      style={{ background: `hsl(${h} 55% 48%)` }}
+      style={{ background: `hsl(${h} 55% 34%)` }}
       aria-hidden
     >
       {initials || "?"}
@@ -78,11 +78,11 @@ export function Avatar({ name, className }: { name: string; className?: string }
   );
 }
 
-export function Progress({ value, max, tone = "primary" }: { value: number; max: number; tone?: "primary" | "success" | "warning" }) {
+export function Progress({ value, max, tone = "primary", label = "Progress" }: { value: number; max: number; tone?: "primary" | "success" | "warning"; label?: string }) {
   const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
   const bar = { primary: "bg-primary", success: "bg-success", warning: "bg-warning" }[tone];
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+    <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
       <div className={cn("h-full rounded-full transition-[width] duration-500", bar)} style={{ width: `${pct}%` }} />
     </div>
   );

@@ -21,7 +21,7 @@ export function Chip({ active, onClick, children, tone = "primary", shortcut }: 
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]",
+        "inline-flex min-h-11 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-center text-[13px] leading-tight font-medium md:min-h-10 transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]",
         active ? on : "border-border-strong bg-surface text-fg-muted hover:border-fg-subtle hover:text-fg",
       )}
     >

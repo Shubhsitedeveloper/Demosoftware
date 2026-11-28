@@ -2,18 +2,22 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { LogOut, Monitor, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
+import { LogOut, Monitor, Pencil, Plus, Search, Smartphone, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/misc";
 import { renderTemplate } from "@/lib/templates";
-import { formatDate, relativeTime } from "@/lib/format";
+import { formatDate, plural, relativeTime } from "@/lib/format";
 import {
   changePasswordAction,
   deleteTemplateAction,
   logoutOtherSessionsAction,
+  eraseLeadAction,
+  findCustomerAction,
   purgeLeadsAction,
+  purgePreviewAction,
   saveTemplateAction,
   updateAgencyAction,
   updateProfileAction,
@@ -78,8 +82,8 @@ export function SessionsCard({ sessions }: { sessions: SessionRow[] }) {
             <li key={s.id} className="flex items-center gap-3 px-4 py-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-muted"><Icon className="h-4 w-4" aria-hidden /></span>
               <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-sm font-medium">{deviceName(s.userAgent)} {s.current && <Badge tone="success">This device</Badge>}</p>
-                <p className="truncate text-xs text-fg-subtle">IP {s.ip ?? "—"} · Signed in {relativeTime(s.createdAt)} · Expires {formatDate(s.expiresAt)}</p>
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{deviceName(s.userAgent)} {s.current && <Badge tone="success">This device</Badge>}</p>
+                <p suppressHydrationWarning className="truncate text-xs text-fg-subtle">IP {s.ip ?? "—"} · Signed in {relativeTime(s.createdAt)} · Expires {formatDate(s.expiresAt)}</p>
               </div>
             </li>
           );
@@ -139,7 +143,7 @@ function TemplateEditor({ tpl, onDone }: { tpl?: Tpl; onDone: () => void }) {
         </Field>
         <div className="flex flex-wrap gap-1.5">
           {PLACEHOLDERS.map((p) => (
-            <button key={p} type="button" onClick={() => setBody((b) => b + p)} className="cursor-pointer rounded-lg border border-border bg-surface px-2.5 py-2 font-mono text-xs text-fg-muted hover:border-primary hover:text-primary">
+            <button key={p} type="button" onClick={() => setBody((b) => b + p)} className="min-h-11 cursor-pointer rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs md:min-h-9 text-fg-muted hover:border-primary hover:text-primary">
               {p}
             </button>
           ))}
@@ -164,8 +168,19 @@ function TemplateEditor({ tpl, onDone }: { tpl?: Tpl; onDone: () => void }) {
 export function TemplatesManager({ templates }: { templates: Tpl[] }) {
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const [pending, start] = useTransition();
+  const [del, setDel] = useState<Tpl | null>(null);
   return (
     <div className="space-y-3">
+      <ConfirmDialog
+        open={!!del}
+        onClose={() => setDel(null)}
+        title="Delete this template?"
+        description={del ? `"${del.name}" will no longer be offered to agents. Messages already sent are not affected.` : ""}
+        confirmLabel="Delete template"
+        danger
+        loading={pending}
+        onConfirm={() => del && start(async () => { await notify(await deleteTemplateAction(del.id)); setDel(null); })}
+      />
       {templates.length === 0 && editing !== "new" && <EmptyState title="No templates yet" description="Add a template so agents can send messages faster." />}
       <ul className="space-y-3">
         {templates.map((t) =>
@@ -175,14 +190,14 @@ export function TemplatesManager({ templates }: { templates: Tpl[] }) {
             <li key={t.id} className="flex items-start gap-3 rounded-xl border border-border p-4">
               <div className="min-w-0 flex-1">
                 <p className="font-medium">{t.name}</p>
-                <p className="mt-1 line-clamp-2 text-sm whitespace-pre-wrap text-fg-muted">{t.body}</p>
+                <p className="mt-1 line-clamp-2 text-sm break-words text-fg-muted">{t.body.replace(/\s+/g, " ").trim()}</p>
               </div>
               <Button variant="ghost" size="icon" onClick={() => setEditing(t.id)} aria-label={`Edit ${t.name}`}><Pencil className="h-4 w-4" /></Button>
               <Button
                 variant="ghost"
                 size="icon"
                 disabled={pending}
-                onClick={() => { if (confirm(`Delete the template "${t.name}"?`)) start(async () => void notify(await deleteTemplateAction(t.id))); }}
+                onClick={() => setDel(t)}
                 aria-label={`Delete ${t.name}`}
                 className="hover:bg-danger-soft hover:text-danger"
               >
@@ -203,33 +218,130 @@ export function TemplatesManager({ templates }: { templates: Tpl[] }) {
 
 export function PurgeForm() {
   const [pending, start] = useTransition();
-  const [confirmText, setConfirmText] = useState("");
-  const [key, setKey] = useState(0);
+  const [days, setDays] = useState(180);
+  const [preview, setPreview] = useState<{ count: number; dnc: number; days: number } | null>(null);
   return (
-    <form
-      key={key}
-      action={(fd) =>
-        start(async () => {
-          const res = await purgeLeadsAction(fd);
-          if (res.ok) {
-            toast.success(`${res.data} ${res.data === 1 ? "lead" : "leads"} deleted`);
-            setKey((k) => k + 1);
-            setConfirmText("");
-          } else toast.error(res.error);
-        })
-      }
-      className="space-y-4"
-    >
+    <div className="space-y-4">
       <p className="text-sm text-fg-muted">
-        This deletes all data (calls, notes, links) for leads that are <b>Not Interested</b> or <b>Rejected</b> and have not changed for the number of days below. Leads with an approved sale are kept. This cannot be undone.
+        Deletes all data (calls, notes, links) for leads that are <b>Not Interested</b> or <b>Rejected</b> and have not changed for the number of days below. Leads with an approved sale are kept. Do-Not-Call numbers stay blocked.
       </p>
-      <div className="grid gap-4 sm:grid-cols-[160px_1fr_auto] sm:items-end">
-        <Field label="Older than (days)" htmlFor="pg-days"><Input id="pg-days" name="days" type="number" min={30} defaultValue={180} className="tnum" /></Field>
-        <Field label='Type "DELETE" to confirm' htmlFor="pg-conf">
-          <Input id="pg-conf" name="confirm" value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" className="font-mono" />
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Older than (days)" htmlFor="pg-days" className="w-40">
+          <Input id="pg-days" type="number" min={30} max={3650} value={days} onChange={(e) => setDays(Number(e.target.value))} className="tnum" />
         </Field>
-        <Button type="submit" variant="danger" disabled={confirmText !== "DELETE"} loading={pending}><Trash2 className="h-4 w-4" /> Delete leads</Button>
+        <Button
+          variant="outline"
+          loading={pending && !preview}
+          onClick={() =>
+            start(async () => {
+              const res = await purgePreviewAction(days);
+              if (!res.ok) return void toast.error(res.error);
+              if (res.data.count === 0) return void toast.info(`No leads are older than ${res.data.days} days. Nothing to delete.`);
+              setPreview(res.data);
+            })
+          }
+        >
+          <Trash2 className="h-4 w-4" /> Review and delete
+        </Button>
       </div>
-    </form>
+      <ConfirmDialog
+        open={!!preview}
+        onClose={() => setPreview(null)}
+        title={preview ? `Delete ${plural(preview.count, "lead")} permanently?` : ""}
+        description={
+          preview
+            ? `${plural(preview.count, "lead")} not changed for ${preview.days} days will be deleted with their calls, notes and links. This cannot be undone.${preview.dnc ? ` ${plural(preview.dnc, "Do-Not-Call number")} will stay blocked.` : ""}`
+            : ""
+        }
+        confirmLabel="Delete permanently"
+        danger
+        loading={pending}
+        onConfirm={() =>
+          preview &&
+          start(async () => {
+            const res = await purgeLeadsAction(preview.days);
+            if (res.ok) toast.success(`${plural(res.data.count, "lead")} deleted`);
+            else toast.error(res.error);
+            setPreview(null);
+          })
+        }
+      />
+    </div>
+  );
+}
+
+type Found = { id: string; name: string; dnc: boolean; activities: number; sales: number; approvedSales: number };
+
+export function EraseCustomer() {
+  const [pending, start] = useTransition();
+  const [phone, setPhone] = useState("");
+  const [found, setFound] = useState<Found | null>(null);
+  const [block, setBlock] = useState(true);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [note, setNote] = useState("");
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-fg-muted">Enter the customer&apos;s full mobile number. Their lead, calls, notes and sales are deleted for good. This is recorded in the audit log without the name or number.</p>
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setFound(null);
+          setNote("");
+          start(async () => {
+            const res = await findCustomerAction(phone);
+            if (!res.ok) return void setNote(res.error);
+            if (!res.data.found) return void setNote(res.data.suppressed ? "No customer data is stored for this number. It is on the blocked list, so it cannot be added again." : "No customer with this number.");
+            setFound(res.data);
+          });
+        }}
+      >
+        <Field label="Mobile number" htmlFor="er-phone" className="min-w-0 flex-1">
+          <Input id="er-phone" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="off" maxLength={20} placeholder="10-digit number" className="tnum" required />
+        </Field>
+        <Button type="submit" variant="outline" loading={pending && !confirmOpen}><Search className="h-4 w-4" /> Find</Button>
+      </form>
+      <p className="text-sm text-fg-muted" role="status" aria-live="polite">{note}</p>
+      {found && (
+        <div className="space-y-3 rounded-xl border border-border p-4">
+          <div>
+            <p className="font-medium">{found.name}</p>
+            <p className="text-[13px] text-fg-muted">{plural(found.activities, "call or note", "calls and notes")} · {plural(found.sales, "sale")}{found.dnc ? " · Do-Not-Call" : ""}</p>
+          </div>
+          {found.approvedSales > 0 && (
+            <p className="rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning">
+              This customer has {plural(found.approvedSales, "approved sale")}. Erasing removes them from earnings reports. Payouts already recorded do not change.
+            </p>
+          )}
+          <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-sm">
+            <input type="checkbox" checked={block || found.dnc} disabled={found.dnc} onChange={(e) => setBlock(e.target.checked)} className="mt-1 h-4 w-4 accent-[var(--primary)]" />
+            <span>Never contact this number again<span className="block text-[13px] text-fg-muted">Keeps only a scrambled code of the number so it cannot be added or called again.</span></span>
+          </label>
+          <div className="flex justify-end"><Button variant="danger" onClick={() => setConfirmOpen(true)}><Trash2 className="h-4 w-4" /> Erase customer data</Button></div>
+        </div>
+      )}
+      <ConfirmDialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title={found ? `Erase all data for ${found.name}?` : ""}
+        description="The lead, calls, notes, links and sales are deleted permanently. This cannot be undone."
+        confirmLabel="Erase permanently"
+        danger
+        loading={pending}
+        onConfirm={() =>
+          found &&
+          start(async () => {
+            const res = await eraseLeadAction(found.id, block);
+            setConfirmOpen(false);
+            if (res.ok) {
+              toast.success(res.message);
+              setFound(null);
+              setPhone("");
+              setNote(res.data.blocked ? "Erased. The number is blocked from being added again." : "Erased.");
+            } else toast.error(res.error);
+          })
+        }
+      />
+    </div>
   );
 }

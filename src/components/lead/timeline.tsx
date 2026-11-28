@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { CALL_OUTCOME_LABEL, LEAD_STATUS_LABEL, SALE_STATUS_LABEL, SALE_STATUS_TONE, type CallOutcome, type LeadStatus, type SaleStatus } from "@/lib/constants";
 import { formatDate, formatINR, relativeTime } from "@/lib/format";
 import { cn } from "@/components/ui/cn";
+import { MarkAppliedButton } from "./sale-applied";
 
 export type TimelineItem =
   | { kind: "activity"; id: string; type: string; outcome: string | null; note: string | null; at: Date; by: string }
@@ -36,7 +37,8 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
                   <Badge tone={SALE_STATUS_TONE[it.status as SaleStatus] ?? "neutral"}>{SALE_STATUS_LABEL[it.status as SaleStatus] ?? it.status}</Badge>
                   {it.earning > 0 && <span className="tnum text-success">{formatINR(it.earning)}</span>}
                 </p>
-                <p className="text-xs text-fg-subtle">{it.by} · {formatDate(it.at, true)}{it.reference ? ` · Ref ${it.reference}` : ""}</p>
+                <p className="text-xs break-words text-fg-subtle">{it.by} · {formatDate(it.at, true)}{it.reference ? ` · Ref ${it.reference}` : ""}</p>
+                {it.status === "LINK_SENT" && <MarkAppliedButton saleId={it.id} product={it.product} />}
               </div>
             </li>
           );
@@ -46,7 +48,7 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
         switch (it.type) {
           case "CALL": title = `Call · ${it.outcome ? CALL_OUTCOME_LABEL[it.outcome as CallOutcome] ?? it.outcome : "Dialled"}`; break;
           case "STATUS": title = statusText(it.note); break;
-          case "FOLLOWUP": title = `Follow-up set: ${it.note ? formatDate(it.note, true) : ""}`; break;
+          case "FOLLOWUP": title = it.note && !Number.isNaN(Date.parse(it.note)) ? `Follow-up set: ${formatDate(it.note, true)}` : "Follow-up set"; break;
           case "LINK": title = it.note ?? "Link sent"; break;
           case "ASSIGN": title = it.note ?? "Assigned"; break;
           default: title = "Note";

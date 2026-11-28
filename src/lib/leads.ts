@@ -18,6 +18,7 @@ export type NewLeadInput = {
   existingCards?: number | null;
   source?: string | null;
   consent?: boolean;
+  consentSource?: string | null;
   assignedToId?: string | null;
 };
 
@@ -38,14 +39,18 @@ export async function pickAgent(pool?: string[]): Promise<string | null> {
 
 export type CreateResult =
   | { ok: true; id: string }
-  | { ok: false; reason: "invalid_phone" | "duplicate"; existingId?: string };
+  | { ok: false; reason: "invalid_phone" | "duplicate" | "suppressed"; existingId?: string };
 
 export async function createLead(input: NewLeadInput, by: CurrentUser, autoAssign = true): Promise<CreateResult> {
   const phone = normalizePhone(input.phone);
   if (!phone) return { ok: false, reason: "invalid_phone" };
   const hash = phoneHash(phone);
-  const existing = await db.lead.findUnique({ where: { phoneHash: hash }, select: { id: true } });
+  const [existing, suppressed] = await Promise.all([
+    db.lead.findUnique({ where: { phoneHash: hash }, select: { id: true } }),
+    db.suppression.findUnique({ where: { phoneHash: hash } }),
+  ]);
   if (existing) return { ok: false, reason: "duplicate", existingId: existing.id };
+  if (suppressed) return { ok: false, reason: "suppressed" };
 
   let assignedToId = input.assignedToId ?? null;
   if (!assignedToId && by.role === "AGENT") assignedToId = by.id;
@@ -72,6 +77,7 @@ export async function createLead(input: NewLeadInput, by: CurrentUser, autoAssig
       source: input.source ?? "Manual",
       consent: !!input.consent,
       consentAt: input.consent ? new Date() : null,
+      consentSource: input.consent ? (input.consentSource?.slice(0, 120) || null) : null,
       assignedToId,
       createdById: by.id,
       score: s.score,
@@ -103,4 +109,35 @@ export async function rescoreLead(leadId: string) {
   if (!lead) return;
   const s = scoreLead({ ...lead, lastOutcome: lead.activities[0]?.outcome ?? null });
   await db.lead.update({ where: { id: leadId }, data: { score: s.score, scoreLabel: s.label, scoreReason: s.reasons.join(" · ") } });
+}
+
+/** Open-lead counts per active agent, for balanced assignment without a query per row. */
+export async function agentLoad(pool?: string[]): Promise<Map<string, number>> {
+  const agents = await db.user.findMany({
+    where: { active: true, role: "AGENT", ...(pool ? { id: { in: pool } } : {}) },
+    select: { id: true, _count: { select: { leads: { where: { status: { in: ["NEW", "CALLED", "INTERESTED", "LINK_SENT"] } } } } } },
+  });
+  return new Map(agents.map((a) => [a.id, a._count.leads]));
+}
+
+/** Pick the least-loaded agent from an in-memory load map and count the new lead. */
+export function takeLeastLoaded(load: Map<string, number>): string | null {
+  let best: string | null = null;
+  let min = Infinity;
+  for (const [id, n] of load) if (n < min) { min = n; best = id; }
+  if (best) load.set(best, min + 1);
+  return best;
+}
+
+/** Add/remove a number on the permanent do-not-call list. */
+export async function setSuppressed(hash: string, on: boolean, reason?: string) {
+  if (on) await db.suppression.upsert({ where: { phoneHash: hash }, create: { phoneHash: hash, reason }, update: {} });
+  else await db.suppression.deleteMany({ where: { phoneHash: hash } });
+}
+
+/** May this lead be contacted (call / WhatsApp)? */
+export function contactBlock(lead: { dnc: boolean; consent: boolean }): string | null {
+  if (lead.dnc) return "This customer is on the Do-Not-Call list.";
+  if (!lead.consent) return "No consent on record. Confirm the customer's consent on the lead before contacting them.";
+  return null;
 }

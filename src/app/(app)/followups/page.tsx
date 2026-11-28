@@ -1,12 +1,12 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
-import { AlarmClock, CalendarCheck, ChevronRight, MessageCircle, Phone } from "lucide-react";
+import { AlarmClock, CalendarCheck, ChevronRight, MessageCircle, Phone, ShieldAlert } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManage, leadScope } from "@/lib/access";
 import { displayPhone } from "@/lib/leads";
-import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, type LeadStatus } from "@/lib/constants";
-import { formatDate, formatTime, istStartOfDay, relativeTime } from "@/lib/format";
+import { CLOSED_LEAD_STATUSES, LEAD_STATUS_LABEL, LEAD_STATUS_TONE, type LeadStatus } from "@/lib/constants";
+import { formatDate, formatTime, istStartOfDay, plural, relativeTime } from "@/lib/format";
 import { Badge, ScoreBadge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
@@ -14,7 +14,7 @@ import { cn } from "@/components/ui/cn";
 
 export const metadata = { title: "Follow-ups" };
 
-const CLOSED = ["APPROVED", "REJECTED", "NOT_INTERESTED"];
+const CLOSED: string[] = CLOSED_LEAD_STATUSES;
 type Tab = "overdue" | "today" | "upcoming";
 
 export default async function FollowupsPage({ searchParams }: { searchParams: Promise<{ tab?: string; scope?: string }> }) {
@@ -42,7 +42,7 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
     Promise.all((["overdue", "today", "upcoming"] as Tab[]).map((t) => db.lead.count({ where: where(t) }))),
     db.lead.findMany({
       where: where(tab),
-      orderBy: tab === "overdue" ? [{ score: { sort: "desc", nulls: "last" } }, { nextFollowUpAt: "asc" }] : [{ nextFollowUpAt: "asc" }],
+      orderBy: tab === "overdue" ? [{ score: { sort: "desc", nulls: "last" } }, { nextFollowUpAt: "asc" }, { id: "asc" }] : [{ nextFollowUpAt: "asc" }, { id: "asc" }],
       take: 100,
       include: {
         assignedTo: { select: { name: true } },
@@ -62,45 +62,46 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
     <div className="animate-in">
       <PageHeader
         title="Follow-ups"
-        description={counts[0] > 0 ? `${counts[0]} ${counts[0] === 1 ? "follow-up is" : "follow-ups are"} overdue. Call these first.` : "All follow-ups are on schedule."}
+        description={counts[0] > 0 ? `${plural(counts[0], "follow-up is", "follow-ups are")} overdue. Call these first.` : "All follow-ups are on schedule."}
         actions={
           manage && (
-            <div className="inline-flex rounded-xl bg-surface-2 p-1" role="tablist" aria-label="Scope">
-              <Link href={href(tab, "mine")} role="tab" aria-selected={!team} className={cn("rounded-lg px-3 py-1.5 text-sm", !team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted")}>Mine</Link>
-              <Link href={href(tab, "team")} role="tab" aria-selected={team} className={cn("rounded-lg px-3 py-1.5 text-sm", team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted")}>Team</Link>
-            </div>
+            <nav className="inline-flex rounded-xl bg-surface-2 p-1" aria-label="Whose follow-ups">
+              <Link href={href(tab, "mine")} aria-current={!team ? "page" : undefined} className={cn("inline-flex min-h-11 items-center rounded-lg px-4 text-sm md:min-h-9", !team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted hover:text-fg")}>Mine</Link>
+              <Link href={href(tab, "team")} aria-current={team ? "page" : undefined} className={cn("inline-flex min-h-11 items-center rounded-lg px-4 text-sm md:min-h-9", team ? "bg-surface font-medium text-fg shadow-card" : "text-fg-muted hover:text-fg")}>Team</Link>
+            </nav>
           )
         }
       />
 
-      <div className="mb-4 flex gap-1 overflow-x-auto border-b border-border" role="tablist" aria-label="Follow-up tabs">
+      <nav className="mb-4 flex flex-wrap gap-x-1 border-b border-border" aria-label="Follow-up period">
         {tabs.map((t) => (
           <Link
             key={t.key}
             href={href(t.key)}
-            role="tab"
-            aria-selected={tab === t.key}
+            aria-current={tab === t.key ? "page" : undefined}
             className={cn(
-              "-mb-px flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors",
+              "-mb-px flex min-h-11 items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors",
               tab === t.key ? "border-primary font-medium text-fg" : "border-transparent text-fg-muted hover:text-fg",
             )}
           >
             {t.label}
-            <span className={cn("tnum rounded-full px-1.5 text-xs", t.key === "overdue" && t.count > 0 ? "bg-danger text-white" : "bg-surface-2 text-fg-muted")}>{t.count}</span>
+            <span className={cn("tnum rounded-full px-1.5 text-xs", t.key === "overdue" && t.count > 0 ? "bg-danger-solid font-semibold text-on-solid" : "bg-surface-2 text-fg-muted")}>{t.count}<span className="sr-only"> {t.count === 1 ? "lead" : "leads"}</span></span>
           </Link>
         ))}
-      </div>
+      </nav>
 
       {leads.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface">
           <EmptyState
             icon={tab === "overdue" ? CalendarCheck : AlarmClock}
             title={tab === "overdue" ? "No overdue follow-ups" : tab === "today" ? "No follow-ups due today" : "Nothing scheduled for the next 7 days"}
-            description={tab === "overdue" ? "You are all caught up. Start calling new leads." : "Open a lead to schedule a follow-up."}
+            description={team ? "Nothing here for your team. Switch tabs to see other follow-ups." : tab === "overdue" ? "You are all caught up. Start calling new leads." : "Set a follow-up when you log a call and it will show up here."}
             action={<Link href="/calling" className={buttonClass("primary")}><Phone className="h-4 w-4" aria-hidden /> Start calling</Link>}
           />
         </div>
       ) : (
+        <>
+        {leads.length === 100 && <p className="mb-2 text-xs text-fg-muted">Showing the first 100. Finish these and the rest will appear.</p>}
         <ul className="space-y-2">
           {leads.map((l) => {
             const s = l.status as LeadStatus;
@@ -110,29 +111,37 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <Link href={`/leads/${l.id}`} className="min-w-0 flex-1 active:opacity-70">
                     <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-medium text-fg">{l.name}</p>
+                      <p className="min-w-0 font-medium break-words text-fg">{l.name}</p>
                       <ScoreBadge label={l.scoreLabel} score={l.score} />
                       <Badge tone={LEAD_STATUS_TONE[s] ?? "neutral"}>{LEAD_STATUS_LABEL[s] ?? l.status}</Badge>
                     </div>
-                    <p className="tnum mt-0.5 text-xs text-fg-subtle">
+                    <p className="tnum mt-0.5 text-xs break-words text-fg-subtle">
                       {displayPhone(user, l)}{l.city ? ` · ${l.city}` : ""}{team && l.assignedTo ? ` · ${l.assignedTo.name}` : ""}
                     </p>
                     {l.nextFollowUpAt && (
-                      <p className={cn("tnum mt-1.5 flex items-center gap-1.5 text-sm", overdue ? "font-medium text-danger" : "text-fg-muted")}>
-                        <AlarmClock className="h-3.5 w-3.5" aria-hidden />
+                      <p className={cn("tnum mt-1.5 flex items-start gap-1.5 text-sm", overdue ? "font-medium text-danger" : "text-fg-muted")}>
+                        <AlarmClock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                         {relativeTime(l.nextFollowUpAt)} · {tab === "upcoming" ? formatDate(l.nextFollowUpAt, true) : formatTime(l.nextFollowUpAt)}
                       </p>
                     )}
                     {l.activities[0]?.note && <p className="mt-1.5 line-clamp-2 text-sm text-fg-muted">“{l.activities[0].note}”</p>}
                   </Link>
-                  <div className="flex shrink-0 gap-2">
-                    <a href={`/api/leads/${l.id}/dial?via=tel`} className={buttonClass("success", "md", "flex-1 sm:flex-none")} aria-label={`Call ${l.name}`}>
-                      <Phone className="h-4 w-4" aria-hidden /> Call
-                    </a>
-                    <a href={`/api/leads/${l.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "md", "flex-1 sm:flex-none")} aria-label={`WhatsApp ${l.name}`}>
-                      <MessageCircle className="h-4 w-4" aria-hidden /> WhatsApp
-                    </a>
-                    <Link href={`/leads/${l.id}`} className={buttonClass("ghost", "icon", "hidden sm:inline-flex")} aria-label="Open lead">
+                  <div className="flex min-w-0 flex-wrap gap-2 sm:shrink-0 sm:flex-nowrap">
+                    {l.consent ? (
+                      <>
+                        <a href={`/api/leads/${l.id}/dial?via=tel`} className={buttonClass("success", "md", "min-w-0 flex-1 sm:flex-none")} aria-label={`Call ${l.name}`}>
+                          <Phone className="h-4 w-4" aria-hidden /> Call
+                        </a>
+                        <a href={`/api/leads/${l.id}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "md", "min-w-0 flex-1 sm:flex-none")} aria-label={`WhatsApp ${l.name}`}>
+                          <MessageCircle className="h-4 w-4" aria-hidden /> WhatsApp
+                        </a>
+                      </>
+                    ) : (
+                      <Link href={`/leads/${l.id}`} className={buttonClass("outline", "md", "min-w-0 flex-1 whitespace-normal sm:flex-none")}>
+                        <ShieldAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden /> Record consent first
+                      </Link>
+                    )}
+                    <Link href={`/leads/${l.id}`} className={buttonClass("ghost", "icon", "hidden sm:inline-flex")} aria-label={`Open ${l.name}`}>
                       <ChevronRight className="h-4 w-4" aria-hidden />
                     </Link>
                   </div>
@@ -141,6 +150,7 @@ export default async function FollowupsPage({ searchParams }: { searchParams: Pr
             );
           })}
         </ul>
+        </>
       )}
     </div>
   );

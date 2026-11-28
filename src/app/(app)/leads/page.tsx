@@ -5,7 +5,9 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canExport, canManage, leadScope } from "@/lib/access";
 import { displayPhone } from "@/lib/leads";
-import { formatNum } from "@/lib/format";
+import { maskPhone } from "@/lib/phone";
+import { CLOSED_LEAD_STATUSES } from "@/lib/constants";
+import { plural } from "@/lib/format";
 import { PageHeader, EmptyState } from "@/components/ui/misc";
 import { buttonClass } from "@/components/ui/button";
 import { LeadFilters } from "./_list/filters";
@@ -26,10 +28,10 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
 
   const orderBy: Prisma.LeadOrderByWithRelationInput[] =
     sp.sort === "newest"
-      ? [{ createdAt: "desc" }]
+      ? [{ createdAt: "desc" }, { id: "asc" }]
       : sp.sort === "followup"
-        ? [{ nextFollowUpAt: { sort: "asc", nulls: "last" } }, { score: "desc" }]
-        : [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }];
+        ? [{ nextFollowUpAt: { sort: "asc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { id: "asc" }]
+        : [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }, { id: "asc" }];
 
   const [total, leads, agents] = await Promise.all([
     db.lead.count({ where }),
@@ -38,16 +40,23 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
       orderBy,
       skip: (page - 1) * PER_PAGE,
       take: PER_PAGE,
-      include: { assignedTo: { select: { name: true } } },
+      select: {
+        id: true, name: true, phoneEnc: true, phoneLast4: true, city: true, monthlyIncome: true, status: true,
+        score: true, scoreLabel: true, nextFollowUpAt: true, assignedTo: { select: { name: true } },
+      },
     }),
     manage ? assignableUsers(user) : Promise.resolve([]),
   ]);
 
   const now = Date.now();
+  // One unreadable number (e.g. after a key change) must never take the whole list down.
+  const safePhone = (l: { phoneEnc: string; phoneLast4: string }) => {
+    try { return displayPhone(user, l); } catch { return `${maskPhone(l.phoneLast4)} (unavailable)`; }
+  };
   const rows: LeadRow[] = leads.map((l) => ({
     id: l.id,
     name: l.name,
-    phone: displayPhone(user, l),
+    phone: safePhone(l),
     city: l.city,
     income: l.monthlyIncome,
     status: l.status,
@@ -55,7 +64,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     scoreLabel: l.scoreLabel,
     agent: l.assignedTo?.name ?? null,
     followUp: l.nextFollowUpAt?.toISOString() ?? null,
-    overdue: !!l.nextFollowUpAt && l.nextFollowUpAt.getTime() < now && !["APPROVED", "REJECTED", "NOT_INTERESTED"].includes(l.status),
+    overdue: !!l.nextFollowUpAt && l.nextFollowUpAt.getTime() < now && !(CLOSED_LEAD_STATUSES as string[]).includes(l.status),
   }));
 
   const pages = Math.max(1, Math.ceil(total / PER_PAGE));
@@ -72,7 +81,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
     <div className="animate-in">
       <PageHeader
         title="Leads"
-        description={`${formatNum(total)} leads${user.role === "AGENT" ? " assigned to you" : ""}`}
+        description={sp.q?.trim() ? `${plural(total, "result")} for "${sp.q.trim().slice(0, 40)}"` : `${plural(total, "lead")}${user.role === "AGENT" ? " assigned to you" : ""}`}
         actions={
           <>
             {canExport(user) && (
@@ -100,13 +109,13 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           />
         </div>
       ) : (
-        <LeadTable rows={rows} canBulk={manage} agents={agents} />
+        <LeadTable rows={rows} canBulk={manage} agents={agents} total={total} showAgent={manage} filter={{ q: sp.q, status: sp.status, score: sp.score, agent: sp.agent, source: sp.source }} />
       )}
       {pages > 1 && (
         <nav className="mt-4 flex items-center justify-between gap-2" aria-label="Pages">
           <p className="tnum text-sm text-fg-muted">Page {page} of {pages}</p>
           <div className="flex gap-2">
-            {page > 1 ? <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>← Previous</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>← Previous</span>}
+            {page > 1 ? <Link href={qs(page - 1)} prefetch={false} className={buttonClass("outline", "sm")}>← Previous</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>← Previous</span>}
             {page < pages ? <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Next →</Link> : <span className={buttonClass("outline", "sm", "pointer-events-none opacity-40")}>Next →</span>}
           </div>
         </nav>

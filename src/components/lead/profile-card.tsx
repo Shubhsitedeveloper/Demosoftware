@@ -11,7 +11,8 @@ import { Field, Input, Select } from "@/components/ui/input";
 import { Avatar } from "@/components/ui/misc";
 import { EMPLOYMENT, EMPLOYMENT_LABEL, LEAD_STATUS_LABEL, LEAD_STATUS_TONE, type Employment, type LeadStatus } from "@/lib/constants";
 import { formatINR, formatDate } from "@/lib/format";
-import { Dialog } from "./dialog";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
+import { ConsentGate } from "./consent-gate";
 import { reassignAction, toggleDncAction, updateProfileAction } from "./actions";
 
 export type ProfileData = {
@@ -27,6 +28,7 @@ export type ProfileData = {
   source: string | null;
   consent: boolean;
   consentAt: string | null;
+  consentSource?: string | null;
   dnc: boolean;
   status: string;
   score: number | null;
@@ -36,17 +38,18 @@ export type ProfileData = {
   createdAt: string;
 };
 
-export function CallButtons({ leadId, dnc, size = "lg" }: { leadId: string; dnc: boolean; size?: "md" | "lg" }) {
+export function CallButtons({ leadId, dnc, consent = true, size = "lg" }: { leadId: string; dnc: boolean; consent?: boolean; size?: "md" | "lg" }) {
   if (dnc)
     return (
-      <p className="flex items-center gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-sm text-danger">
-        <Ban className="h-4 w-4" /> Do-Not-Call: do not call or message this customer
+      <p className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2.5 text-sm text-danger">
+        <Ban className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> Do-Not-Call: do not call or message this customer
       </p>
     );
+  if (!consent) return <ConsentGate leadId={leadId} />;
   return (
     <div className="grid grid-cols-2 gap-2">
       <a href={`/api/leads/${leadId}/dial?via=tel`} className={buttonClass("success", size, "w-full")}>
-        <Phone className="h-4 w-4" /> Call
+        <Phone className="h-4 w-4" aria-hidden /> Call
       </a>
       <a href={`/api/leads/${leadId}/dial?via=wa`} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", size, "w-full")}>
         <MessageCircle className="h-4 w-4 text-success" /> WhatsApp
@@ -60,7 +63,7 @@ function Row({ icon: Icon, label, value }: { icon: typeof User; label: string; v
     <div className="flex items-center gap-3 py-2">
       <Icon className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
       <span className="w-24 shrink-0 text-[13px] text-fg-muted">{label}</span>
-      <span className="tnum min-w-0 truncate text-sm font-medium text-fg">{value ?? "—"}</span>
+      <span className="tnum min-w-0 text-sm font-medium break-words text-fg">{value ?? "—"}</span>
     </div>
   );
 }
@@ -75,6 +78,8 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
   const [edit, setEdit] = useState(false);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [confirmDnc, setConfirmDnc] = useState(false);
+  const [consentTick, setConsentTick] = useState(lead.consent);
 
   function save(form: FormData) {
     setError(null);
@@ -88,6 +93,7 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
         age: numOrNull(form.get("age")),
         existingCards: numOrNull(form.get("existingCards")),
         consent: form.get("consent") === "on",
+        consentSource: String(form.get("consentSource") ?? "").trim() || null,
       });
       if (!r.ok) { setError(r.error); return; }
       toast.success(r.message);
@@ -106,6 +112,7 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
   function dnc(on: boolean) {
     start(async () => {
       const r = await toggleDncAction(lead.id, on);
+      setConfirmDnc(false);
       if (r.ok) { toast.success(r.message); router.refresh(); } else toast.error(r.error);
     });
   }
@@ -124,9 +131,9 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
             {lead.dnc && <Badge tone="danger">DNC</Badge>}
           </div>
         </div>
-        <Button size="icon" variant="ghost" onClick={() => setEdit(true)} aria-label="Edit profile"><Pencil className="h-4 w-4" /></Button>
+        <Button size="icon" variant="ghost" onClick={() => { setConsentTick(lead.consent); setError(null); setEdit(true); }} aria-label="Edit profile"><Pencil className="h-4 w-4" /></Button>
       </div>
-      <div className="px-5"><CallButtons leadId={lead.id} dnc={lead.dnc} /></div>
+      <div className="px-5"><CallButtons leadId={lead.id} dnc={lead.dnc} consent={lead.consent} /></div>
       <div className="divide-y divide-border px-5 pt-3 pb-2">
         <Row icon={MapPin} label="City" value={lead.city} />
         <Row icon={IndianRupee} label="Income" value={lead.monthlyIncome != null ? `${formatINR(lead.monthlyIncome)}/mo` : null} />
@@ -134,7 +141,7 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
         <Row icon={Gauge} label="CIBIL" value={lead.cibil} />
         <Row icon={UserRound} label="Age" value={lead.age} />
         <Row icon={Tag} label="Source" value={lead.source} />
-        <Row icon={ShieldCheck} label="Consent" value={lead.consent ? <span className="text-success">Given · {formatDate(lead.consentAt)}</span> : <span className="text-warning">Not captured</span>} />
+        <Row icon={ShieldCheck} label="Consent" value={lead.consent ? <span className="text-success">Given{lead.consentAt ? ` · ${formatDate(lead.consentAt)}` : ""}{lead.consentSource ? ` · ${lead.consentSource}` : ""}</span> : <span className="text-warning">Not recorded</span>} />
       </div>
       <div className="space-y-3 border-t border-border bg-surface-2/50 px-5 py-4">
         {canManage ? (
@@ -144,21 +151,34 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
               {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </Field>
-        ) : (
+        ) : role === "AGENT" ? null : (
           <p className="text-[13px] text-fg-muted">Agent: <span className="font-medium text-fg">{lead.assignedToName ?? "—"}</span></p>
         )}
         {(!lead.dnc || role !== "AGENT") && (
           <button
             type="button"
             disabled={pending}
-            onClick={() => dnc(!lead.dnc)}
-            className="cursor-pointer text-[13px] font-medium text-danger hover:underline disabled:opacity-50"
+            onClick={() => setConfirmDnc(true)}
+            className="-mx-2 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-danger hover:bg-danger-soft disabled:opacity-50"
           >
-            {lead.dnc ? "Remove from Do-Not-Call" : "Add to Do-Not-Call"}
+            <Ban className="h-3.5 w-3.5" aria-hidden /> {lead.dnc ? "Remove from Do-Not-Call" : "Add to Do-Not-Call"}
           </button>
         )}
         <p className="text-xs text-fg-subtle">Lead added: {formatDate(lead.createdAt, true)}</p>
       </div>
+
+      <ConfirmDialog
+        open={confirmDnc}
+        onClose={() => setConfirmDnc(false)}
+        onConfirm={() => dnc(!lead.dnc)}
+        loading={pending}
+        danger={!lead.dnc}
+        title={lead.dnc ? "Remove from Do-Not-Call?" : "Add to Do-Not-Call?"}
+        confirmLabel={lead.dnc ? "Remove" : "Add to Do-Not-Call"}
+        description={lead.dnc
+          ? "Only do this if the customer has asked to be contacted again. Calls and messages to this number will be allowed."
+          : "Nobody in the agency will be able to call or message this number again, even if it is imported later. Any follow-up is cancelled."}
+      />
 
       <Dialog
         open={edit}
@@ -180,9 +200,17 @@ export function ProfileCard({ lead, agents, canManage, role }: { lead: ProfileDa
           <Field label="Age" htmlFor="pf-age"><Input id="pf-age" name="age" inputMode="numeric" defaultValue={lead.age ?? ""} /></Field>
           <Field label="Existing cards" htmlFor="pf-ec"><Input id="pf-ec" name="existingCards" inputMode="numeric" defaultValue={lead.existingCards ?? ""} /></Field>
           <label className="col-span-2 flex items-start gap-2.5 rounded-xl border border-border p-3 text-[13px]">
-            <input type="checkbox" name="consent" defaultChecked={lead.consent} className="mt-0.5 h-4 w-4 accent-[var(--primary)]" />
+            <input type="checkbox" name="consent" checked={consentTick} onChange={(e) => setConsentTick(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]" />
             <span>Customer has consented to calls, WhatsApp messages and use of their data (DPDP Act)</span>
           </label>
+          {consentTick && (
+            <Field label="How was consent given?" htmlFor="pf-cs" className="col-span-2" hint={lead.consent ? undefined : "Needed to record new consent"}>
+              <Input id="pf-cs" name="consentSource" defaultValue={lead.consentSource ?? ""} maxLength={120} placeholder="e.g. Agreed on a call, enquiry form, referral" />
+            </Field>
+          )}
+          {!consentTick && lead.consent && (
+            <p className="col-span-2 rounded-lg bg-warning-soft px-3 py-2 text-[13px] text-warning">Saving will withdraw consent: calls and messages to this customer will be locked.</p>
+          )}
           {error && <p className="col-span-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">{error}</p>}
           <div className="col-span-2 flex justify-end gap-2 pt-1">
             <Button type="button" variant="ghost" onClick={() => setEdit(false)}>Cancel</Button>

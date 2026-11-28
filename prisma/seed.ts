@@ -50,6 +50,11 @@ const NOTES = [
 ];
 
 async function main() {
+  // The seed wipes every table. Refuse to run on a database that already has users unless told to.
+  if ((await db.user.count()) > 0 && process.env.SEED_FORCE !== "1") {
+    console.error("This database already has data. The demo seed deletes everything.\nRun with SEED_FORCE=1 only if you really want to reset it.");
+    process.exit(1);
+  }
   console.log("Seeding…");
   await db.$transaction([
     db.auditLog.deleteMany(), db.payout.deleteMany(), db.target.deleteMany(), db.sale.deleteMany(),

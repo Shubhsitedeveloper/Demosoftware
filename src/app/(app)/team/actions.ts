@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { moveOpenSales } from "@/lib/sales";
 import { actionUser, hashPassword, passwordProblem } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
@@ -55,7 +56,7 @@ export async function createUserAction(form: FormData) {
     const u = await db.user.create({
       data: { ...data, leaderId, passwordHash: await hashPassword(password) },
     });
-    await audit(me.id, "user.create", "user", u.id, { email: u.email, role: u.role });
+    await audit(me.id, "user.create", "user", u.id, { name: u.name, email: u.email, role: u.role });
     revalidatePath("/team");
     return { id: u.id };
   }, "User created");
@@ -85,27 +86,64 @@ export async function updateUserAction(id: string, form: FormData) {
     const changed = Object.fromEntries(
       Object.entries(data).filter(([k, v]) => (existing as Record<string, unknown>)[k] !== v),
     );
-    await audit(me.id, "user.update", "user", id, changed);
+    await audit(me.id, "user.update", "user", id, { name: existing.name, ...changed });
+    if (existing.role !== data.role) await audit(me.id, "user.role_change", "user", id, { name: existing.name, from: existing.role, to: data.role });
+    if (existing.payoutShare !== data.payoutShare) await audit(me.id, "user.share_change", "user", id, { name: existing.name, from: existing.payoutShare, to: data.payoutShare });
+    // A role change must take effect at once: sign the user out everywhere.
+    if (existing.role !== data.role) await db.session.deleteMany({ where: { userId: id } });
     revalidatePath("/team");
   }, "User updated");
 }
 
-export async function setActiveAction(id: string, active: boolean) {
+const OPEN_STATUSES = ["NEW", "CALLED", "INTERESTED", "LINK_SENT", "APPLIED"];
+
+/**
+ * Deactivate / reactivate a user. When deactivating, their open leads must go
+ * somewhere: another active agent (`reassignTo` = user id) or the unassigned pool ("POOL").
+ */
+export async function setActiveAction(id: string, active: boolean, reassignTo?: string | null) {
   return run(async () => {
     const me = await actionUser(["ADMIN"]);
     if (id === me.id && !active) throw new Error("You can't deactivate your own account");
     const u = await db.user.findUnique({ where: { id } });
     if (!u) throw new Error("User not found");
-    if (!active && u.role === "ADMIN") {
+    if (active) {
+      await db.user.update({ where: { id }, data: { active: true } });
+      await audit(me.id, "user.reactivate", "user", id, { name: u.name, email: u.email });
+      revalidatePath("/team");
+      return;
+    }
+    if (u.role === "ADMIN") {
       const admins = await db.user.count({ where: { role: "ADMIN", active: true } });
       if (admins <= 1) throw new Error("You can't deactivate the last admin");
     }
-    await db.$transaction([
-      db.user.update({ where: { id }, data: { active } }),
-      ...(active ? [] : [db.session.deleteMany({ where: { userId: id } })]),
-    ]);
-    await audit(me.id, active ? "user.reactivate" : "user.deactivate", "user", id, { email: u.email });
+    const openWhere = { assignedToId: id, status: { in: OPEN_STATUSES } };
+    const open = await db.lead.count({ where: openWhere });
+    let toId: string | null = null;
+    let toName = "the unassigned pool";
+    if (open > 0) {
+      if (!reassignTo) throw new Error(`Choose who gets this user's ${open} open ${open === 1 ? "lead" : "leads"}`);
+      if (reassignTo !== "POOL") {
+        const to = await db.user.findFirst({ where: { id: reassignTo, active: true, NOT: { id } }, select: { id: true, name: true } });
+        if (!to) throw new Error("Select an active team member to receive the leads");
+        toId = to.id;
+        toName = to.name;
+      }
+    }
+    const moved = await db.$transaction(async (tx) => {
+      const ids = open > 0 ? (await tx.lead.findMany({ where: openWhere, select: { id: true } })).map((l) => l.id) : [];
+      const res = ids.length ? await tx.lead.updateMany({ where: { id: { in: ids } }, data: { assignedToId: toId } }) : { count: 0 };
+      // Applications still in progress go with the leads, so someone can finish them and be paid.
+      await moveOpenSales(ids, toId, tx);
+      await tx.user.update({ where: { id }, data: { active: false } });
+      await tx.session.deleteMany({ where: { userId: id } });
+      // A deactivated team leader no longer leads anyone.
+      if (u.role === "TEAM_LEADER") await tx.user.updateMany({ where: { leaderId: id }, data: { leaderId: null } });
+      return res.count;
+    });
+    await audit(me.id, "user.deactivate", "user", id, { name: u.name, email: u.email, leadsMoved: moved, movedTo: toName });
     revalidatePath("/team");
+    revalidatePath("/leads");
   }, active ? "User reactivated" : "User deactivated");
 }
 
@@ -117,21 +155,12 @@ export async function resetPasswordAction(id: string, password: string) {
     const u = await db.user.findUnique({ where: { id } });
     if (!u) throw new Error("User not found");
     await db.$transaction([
-      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password), failedLogins: 0, lockedUntil: null } }),
+      db.user.update({ where: { id }, data: { passwordHash: await hashPassword(password) } }),
       db.session.deleteMany({ where: { userId: id } }),
     ]);
-    await audit(me.id, "user.password_reset", "user", id, { email: u.email });
+    await audit(me.id, "user.password_reset", "user", id, { name: u.name, email: u.email });
     revalidatePath("/team");
   }, "Password reset. The user is signed out on all devices.");
-}
-
-export async function unlockAction(id: string) {
-  return run(async () => {
-    const me = await actionUser(["ADMIN"]);
-    await db.user.update({ where: { id }, data: { failedLogins: 0, lockedUntil: null } });
-    await audit(me.id, "user.unlock", "user", id);
-    revalidatePath("/team");
-  }, "Account unlocked");
 }
 
 const targetSchema = z.object({
@@ -143,7 +172,7 @@ const targetSchema = z.object({
 export async function updateTargetAction(userId: string, form: FormData) {
   return run(async () => {
     const me = await actionUser(["ADMIN", "TEAM_LEADER"]);
-    const target = await db.user.findUnique({ where: { id: userId }, select: { leaderId: true } });
+    const target = await db.user.findUnique({ where: { id: userId }, select: { leaderId: true, name: true } });
     if (!target) throw new Error("User not found");
     if (me.role === "TEAM_LEADER" && target.leaderId !== me.id) {
       throw new Error("You can only change targets for your own team");
@@ -155,7 +184,7 @@ export async function updateTargetAction(userId: string, form: FormData) {
       create: { userId, month, ...data },
       update: data,
     });
-    await audit(me.id, "target.update", "target", userId, { month, ...data });
+    await audit(me.id, "target.update", "user", userId, { name: target.name, month, ...data });
     revalidatePath("/team");
   }, "Target saved");
 }

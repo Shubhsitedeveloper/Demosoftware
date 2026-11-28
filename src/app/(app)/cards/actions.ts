@@ -19,7 +19,18 @@ const httpsUrl = z
     } catch {
       return false;
     }
-  }, "The link must start with https://");
+  }, "The link must start with https://")
+  .refine((v) => {
+    // Optional allowlist (LINK_HOSTS="gromo.in,gromo.app"): stops anyone saving a non-GroMo link.
+    const hosts = (process.env.LINK_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+    if (!hosts.length) return true;
+    try {
+      const host = new URL(v).hostname.toLowerCase();
+      return hosts.some((h) => host === h || host.endsWith(`.${h}`));
+    } catch {
+      return false;
+    }
+  }, "Only GroMo links are allowed here. Ask your admin if this link is correct.");
 
 export async function saveMyLinkAction(input: { productId: string; url: string }) {
   return run(async () => {

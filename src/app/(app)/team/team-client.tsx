@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { KeyRound, Lock, MoreHorizontal, Pencil, Plus, Power, RefreshCw, Target as TargetIcon, Unlock, X, Copy } from "lucide-react";
+import { KeyRound, MoreHorizontal, Pencil, Plus, Power, RefreshCw, Target as TargetIcon, Copy } from "lucide-react";
+import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,6 @@ import {
   createUserAction,
   resetPasswordAction,
   setActiveAction,
-  unlockAction,
   updateTargetAction,
   updateUserAction,
 } from "./actions";
@@ -30,11 +30,11 @@ export type TeamRow = {
   leaderId: string | null;
   leaderName: string | null;
   active: boolean;
-  locked: boolean;
+  openLeads: number;
   lastLoginAt: string | null;
   approvals: number;
   earning: number;
-  target: { callsPerDay: number; sales: number; earning: number } | null;
+  target: { callsPerDay: number; sales: number; earning: number; carried?: boolean } | null;
   canEditTarget: boolean;
 };
 
@@ -52,42 +52,23 @@ function genPassword() {
   return p;
 }
 
-function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current;
-    if (!d) return;
-    if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
-  }, [open]);
-  return (
-    <dialog
-      ref={ref}
-      onClose={onClose}
-      onClick={(e) => e.target === ref.current && onClose()}
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-border bg-surface p-0 text-fg shadow-pop"
-    >
-      {open && (
-        <div className="animate-in">
-          <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            <h2 className="text-base font-semibold">{title}</h2>
-            <button onClick={onClose} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2" aria-label="Close">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="max-h-[75dvh] overflow-y-auto p-5">{children}</div>
-        </div>
-      )}
-    </dialog>
-  );
-}
-
 function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; onDone: () => void }) {
   const [role, setRole] = useState<Role>(row?.role ?? "AGENT");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [pending, start] = useTransition();
   return (
+    <Dialog
+      open
+      onClose={onDone}
+      title={row ? `Edit: ${row.name}` : "Add user"}
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+          <Button type="submit" form="user-form" loading={pending}>{row ? "Save changes" : "Create user"}</Button>
+        </>
+      }
+    >
     <form
       action={(fd) =>
         start(async () => {
@@ -98,6 +79,7 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
           } else toast.error(res.error);
         })
       }
+      id="user-form"
       className="space-y-4"
     >
       <div className="grid gap-4 sm:grid-cols-2">
@@ -137,11 +119,8 @@ function UserForm({ row, leaders, onDone }: { row?: TeamRow; leaders: Leader[]; 
           )}
         </Field>
       )}
-      <div className="flex justify-end gap-2 pt-2">
-        <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
-        <Button type="submit" loading={pending}>{row ? "Save changes" : "Create user"}</Button>
-      </div>
     </form>
+    </Dialog>
   );
 }
 
@@ -149,7 +128,20 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
   const [pw, setPw] = useState("");
   const [pending, start] = useTransition();
   return (
+    <Dialog
+      open
+      onClose={onDone}
+      title="Reset password"
+      description={`Set a new password for ${row.name}. They will be signed out on all devices.`}
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+          <Button type="submit" form="reset-form" variant="danger" loading={pending}>Reset password</Button>
+        </>
+      }
+    >
     <form
+      id="reset-form"
       action={() =>
         start(async () => {
           const res = await resetPasswordAction(row.id, pw);
@@ -158,7 +150,6 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
       }
       className="space-y-4"
     >
-      <p className="text-sm text-fg-muted">Set a new password for {row.name}. They will be signed out on all devices.</p>
       <div className="flex gap-2">
         <Input value={pw} onChange={(e) => setPw(e.target.value)} required className="font-mono" aria-label="New password" autoComplete="new-password" />
         <Button type="button" variant="outline" onClick={() => setPw(genPassword())}><RefreshCw className="h-4 w-4" /> Generate</Button>
@@ -168,18 +159,28 @@ function ResetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
           <Copy className="h-3.5 w-3.5" /> Copy password
         </button>
       )}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
-        <Button type="submit" variant="danger" loading={pending}>Reset password</Button>
-      </div>
     </form>
+    </Dialog>
   );
 }
 
 function TargetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
   const [pending, start] = useTransition();
   return (
+    <Dialog
+      open
+      onClose={onDone}
+      title={`Target: ${row.name}`}
+      description="Targets stay the same every month until you change them."
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+          <Button type="submit" form="target-form" loading={pending}>Save target</Button>
+        </>
+      }
+    >
     <form
+      id="target-form"
       action={(fd) =>
         start(async () => {
           const res = await updateTargetAction(row.id, fd);
@@ -193,17 +194,60 @@ function TargetForm({ row, onDone }: { row: TeamRow; onDone: () => void }) {
         <Field label="Sales per month" htmlFor="t-sales"><Input id="t-sales" name="sales" type="number" min={0} defaultValue={row.target?.sales ?? 20} className="tnum" /></Field>
         <Field label="Earnings (₹)" htmlFor="t-earn"><Input id="t-earn" name="earning" type="number" min={0} step={500} defaultValue={row.target?.earning ?? 0} className="tnum" /></Field>
       </div>
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
-        <Button type="submit" loading={pending}>Save target</Button>
-      </div>
     </form>
+    </Dialog>
+  );
+}
+
+function DeactivateDialog({ row, rows, onDone }: { row: TeamRow; rows: TeamRow[]; onDone: () => void }) {
+  const [to, setTo] = useState("");
+  const [pending, start] = useTransition();
+  const others = rows.filter((r) => r.active && r.id !== row.id && r.role !== "ADMIN");
+  const n = row.openLeads;
+  return (
+    <Dialog
+      open
+      onClose={onDone}
+      title={`Deactivate ${row.name}?`}
+      description="They will be signed out and will not be able to sign in. Their past sales and earnings stay in every report."
+      className="sm:max-w-md"
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onDone} disabled={pending}>Cancel</Button>
+          <Button
+            variant="danger"
+            loading={pending}
+            disabled={n > 0 && !to}
+            onClick={() =>
+              start(async () => {
+                const res = await setActiveAction(row.id, false, n > 0 ? to : null);
+                if (res.ok) { toast.success(res.message); onDone(); } else toast.error(res.error);
+              })
+            }
+          >
+            Deactivate user
+          </Button>
+        </>
+      }
+    >
+      {n > 0 ? (
+        <Field label={`Reassign ${n} open ${n === 1 ? "lead" : "leads"} to`} htmlFor="de-to" hint="Open leads must have an owner so that nobody is left without a call back.">
+          <Select id="de-to" value={to} onChange={(e) => setTo(e.target.value)}>
+            <option value="">Choose…</option>
+            {others.map((o) => <option key={o.id} value={o.id}>{o.name} ({ROLE_LABEL[o.role]})</option>)}
+            <option value="POOL">Unassigned pool (assign later)</option>
+          </Select>
+        </Field>
+      ) : (
+        <p className="text-sm text-fg-muted">{row.name} has no open leads, so nothing needs to be reassigned.</p>
+      )}
+    </Dialog>
   );
 }
 
 type ModalState =
   | { kind: "create" }
-  | { kind: "edit" | "reset" | "target"; row: TeamRow }
+  | { kind: "edit" | "reset" | "target" | "deactivate"; row: TeamRow }
   | null;
 
 function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolean; meId: string; onOpen: (m: ModalState) => void }) {
@@ -238,14 +282,13 @@ function RowMenu({ row, isAdmin, meId, onOpen }: { row: TeamRow; isAdmin: boolea
             <>
               <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "edit", row }); }}><Pencil className="h-4 w-4" /> Edit user</button>
               <button className={item} role="menuitem" onClick={() => { setOpen(false); onOpen({ kind: "reset", row }); }}><KeyRound className="h-4 w-4" /> Reset password</button>
-              {row.locked && <button className={item} role="menuitem" onClick={() => act(() => unlockAction(row.id))}><Unlock className="h-4 w-4" /> Unlock account</button>}
               {row.id !== meId && (
                 <button
                   className={`${item} ${row.active ? "text-danger" : "text-success"}`}
                   role="menuitem"
                   onClick={() => {
-                    if (row.active && !confirm(`Deactivate ${row.name}? They will no longer be able to sign in.`)) return;
-                    act(() => setActiveAction(row.id, !row.active));
+                    if (row.active) { setOpen(false); onOpen({ kind: "deactivate", row }); }
+                    else act(() => setActiveAction(row.id, true));
                   }}
                 >
                   <Power className="h-4 w-4" /> {row.active ? "Deactivate user" : "Reactivate user"}
@@ -271,11 +314,8 @@ function TargetCell({ row }: { row: TeamRow }) {
 export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; leaders: Leader[]; isAdmin: boolean; meId: string }) {
   const [modal, setModal] = useState<ModalState>(null);
   const close = () => setModal(null);
-  const title =
-    modal?.kind === "create" ? "Add user" : modal?.kind === "edit" ? `Edit: ${modal.row.name}` : modal?.kind === "reset" ? "Reset password" : modal?.kind === "target" ? `Target: ${modal.row.name}` : "";
-
   const status = (r: TeamRow) =>
-    !r.active ? <Badge tone="muted">Inactive</Badge> : r.locked ? <Badge tone="danger"><Lock className="h-3 w-3" /> Locked</Badge> : <Badge tone="success" dot>Active</Badge>;
+    !r.active ? <Badge tone="muted">Inactive</Badge> : <Badge tone="success" dot>Active</Badge>;
 
   return (
     <>
@@ -289,7 +329,7 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
         <Table>
           <thead>
             <tr>
-              <th>Member</th>
+              <th scope="col">Member</th>
               <th>Role</th>
               <th>Team leader</th>
               <th>This month</th>
@@ -313,7 +353,7 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
                 </td>
                 <td><Badge tone={roleTone[r.role]}>{ROLE_LABEL[r.role]}</Badge></td>
                 <td className="text-fg-muted">{r.leaderName ?? "—"}</td>
-                <td className="tnum"><span className="font-medium">{r.approvals}</span> approvals<p className="text-xs text-fg-subtle">{formatINR(r.earning)} · {r.payoutShare}% share</p></td>
+                <td className="tnum"><span className="font-medium">{r.approvals}</span> {r.approvals === 1 ? "approval" : "approvals"}<p className="text-xs text-fg-subtle">{formatINR(r.earning)} · {r.payoutShare}% share</p></td>
                 <td className="text-xs"><TargetCell row={r} /></td>
                 <td className="text-fg-muted">{r.lastLoginAt ? relativeTime(r.lastLoginAt) : "Never"}</td>
                 <td>{status(r)}</td>
@@ -341,7 +381,7 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
                 <RowMenu row={r} isAdmin={isAdmin} meId={meId} onOpen={setModal} />
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3 text-xs">
-                <div><p className="text-fg-subtle">This month</p><p className="tnum font-medium">{r.approvals} approvals · {formatINR(r.earning)}</p></div>
+                <div><p className="text-fg-subtle">This month</p><p className="tnum font-medium">{r.approvals} {r.approvals === 1 ? "approval" : "approvals"} · {formatINR(r.earning)}</p></div>
                 <div><p className="text-fg-subtle">Target</p><TargetCell row={r} /></div>
                 <div><p className="text-fg-subtle">Team leader</p><p>{r.leaderName ?? "—"}</p></div>
                 <div><p className="text-fg-subtle">Last login</p><p>{r.lastLoginAt ? relativeTime(r.lastLoginAt) : "Never"}</p></div>
@@ -351,12 +391,11 @@ export function TeamClient({ rows, leaders, isAdmin, meId }: { rows: TeamRow[]; 
         ))}
       </ul>
 
-      <Modal open={!!modal} onClose={close} title={title}>
-        {modal?.kind === "create" && <UserForm leaders={leaders} onDone={close} />}
-        {modal?.kind === "edit" && <UserForm key={modal.row.id} row={modal.row} leaders={leaders} onDone={close} />}
-        {modal?.kind === "reset" && <ResetForm row={modal.row} onDone={close} />}
-        {modal?.kind === "target" && <TargetForm row={modal.row} onDone={close} />}
-      </Modal>
+      {modal?.kind === "create" && <UserForm leaders={leaders} onDone={close} />}
+      {modal?.kind === "edit" && <UserForm key={modal.row.id} row={modal.row} leaders={leaders} onDone={close} />}
+      {modal?.kind === "reset" && <ResetForm row={modal.row} onDone={close} />}
+      {modal?.kind === "target" && <TargetForm row={modal.row} onDone={close} />}
+      {modal?.kind === "deactivate" && <DeactivateDialog row={modal.row} rows={rows} onDone={close} />}
     </>
   );
 }

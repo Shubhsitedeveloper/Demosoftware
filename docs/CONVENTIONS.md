@@ -12,3 +12,14 @@
 - Formatting: `@/lib/format` (formatINR, formatDate, relativeTime, istStartOfDay, monthKey...). Labels/tones: `@/lib/constants`.
 - Mobile first: works at 375px. Tap targets ≥ 40px. Tables collapse to cards on mobile (`hidden md:block` table + `md:hidden` list).
 - Don't edit files you don't own. Shared libs in src/lib are read-only for feature work; add new files if needed.
+
+## Fix round additions
+- Database is PostgreSQL. Text search uses `{ contains: q, mode: "insensitive" }`. Every paginated `orderBy` ends with `{ id: "asc" }`.
+- Dialogs: `Dialog` and `ConfirmDialog` from `@/components/ui/dialog` (props: open, onClose, title, description, footer, className). No hand-rolled overlays, no `window.confirm`.
+- Solid coloured fills: `bg-success-solid` / `bg-danger-solid` with `text-on-solid` (never `text-white` on success/danger).
+- Lead status: users may set only `MANUAL_LEAD_STATUSES` (`isManualLeadStatus`). LINK_SENT/APPLIED/APPROVED/REJECTED come from sales via `syncLeadStatus(leadId, tx)` in `@/lib/sales`.
+- Sale state changes go through `nextSaleState()` in `@/lib/sales-core`; payout maths through `computeAgentPayout()`.
+- GroMo report parsing: `parseGromoStatus`, `parseAmount`, `isDowngrade` in `@/lib/gromo-report`.
+- Contact rules: `contactBlock(lead)` from `@/lib/leads` must pass before dial / WhatsApp / send link. DNC numbers also go to `setSuppressed(hash, true)`.
+- AI: free text goes through `redact(text, [lead.name])` from `@/lib/redact` (pass the customer's name so it is scrubbed).
+- Plurals: `plural(n, "lead")` from `@/lib/format`.

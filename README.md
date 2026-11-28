@@ -6,7 +6,7 @@ Software for credit card selling agencies whose agents sell through **GroMo**. I
 
 | Area | What it does |
 |---|---|
-| **Leads** | Add or import CSV (auto column detection), duplicate-number check, round-robin auto-assign, statuses, filters, bulk assign |
+| **Leads** | Add or import CSV (auto column detection), duplicate-number check, Do-Not-Call list, balanced auto-assign, statuses, filters, bulk assign |
 | **Calling** | Power-dialer queue (follow-ups, then hot leads), one-tap call / WhatsApp, outcome + notes, follow-up reminders, "save & next" |
 | **GroMo links** | Each agent saves their own GroMo link per card; send on WhatsApp with templates or an AI-written message; every send is recorded |
 | **Sale tracking** | Link Sent → Applied → Approved / Rejected, updated by agent or in bulk from a GroMo report (CSV) |
@@ -14,39 +14,65 @@ Software for credit card selling agencies whose agents sell through **GroMo**. I
 | **Leaderboard & targets** | Monthly targets (calls/day, sales, earning), ranking, progress bars |
 | **Dashboard** | Role-aware KPIs, 14-day trend, funnel, top cards, sources |
 | **AI Assistant** | Best card suggestion, hot/warm/cold lead score, objection help & call script (English/Hinglish/Hindi), WhatsApp message writer, call-note cleanup, ask-your-data, agent coaching |
-| **Roles & security** | Admin / Team Leader / Agent with row-level access, masked numbers, admin-only export, audit log |
+| **Roles & security** | Admin / Team Leader / Agent with row-level access, masked numbers, admin-only export, consent checks, readable audit log |
+| **Team** | Add users, payout share, targets that carry forward each month, deactivate with lead reassignment |
 
 ## Security
 
-- Customer phone numbers are encrypted at rest (AES-256-GCM); duplicates are detected with a keyed hash (HMAC-SHA256), so plain numbers are never stored.
-- Agents and team leaders see masked numbers (`XXXXXX1234`); calling/WhatsApp goes through a server redirect that checks access and writes an audit entry.
-- Passwords: bcrypt (cost 12), 10+ chars with letters and digits; account locks for 15 min after 5 wrong attempts; login rate-limited per IP.
-- Sessions: random 256-bit tokens, stored hashed, httpOnly + SameSite cookie, 7-day expiry, revocable ("logout other devices").
-- Strict security headers (CSP, HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy).
-- Every server action validates input (zod) and checks role + data scope on the server.
-- AI never receives phone numbers, PAN, Aadhaar, emails or customer names; free text is scrubbed before sending. Note: on Google's free Gemini tier, prompts may be used to improve Google's products; use a paid (billing-enabled) key for production.
-- DPDP Act: consent captured per lead, do-not-call flag, data-retention purge tool, full audit trail.
+- **Phone numbers** are encrypted at rest (AES-256-GCM). Duplicates are found with a keyed hash (HMAC-SHA256), so plain numbers are never stored.
+- **Masking**: agents and team leaders see `XXXXXX1234`. Calling and WhatsApp go through a server redirect that checks access and consent, and writes an audit entry. Only an admin sees full numbers and can export.
+- **Sign-in**: bcrypt (cost 12), passwords of 10+ characters with letters and digits. Wrong passwords are blocked per account and device (5 tries in 15 minutes) and per device overall (40 in 15 minutes) when the real client IP is known (Vercel, or `TRUST_PROXY`). Repeated wrong passwords for one account from anywhere only slow every attempt down by 3 seconds; the right password always works, so nobody can lock a colleague out. Error messages do not reveal whether an email exists. Counters live in the database, so they work on serverless hosts.
+- **Sessions**: random 256-bit tokens stored hashed, httpOnly + SameSite cookie (Secure in production), 7-day expiry, signed out after 72 hours without use, revocable ("sign out other devices"). Deactivating a user or changing their role or password signs them out everywhere.
+- **Headers**: CSP, HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy, COOP/CORP. Scripts run only with a per-request nonce (`CSP_STRICT="false"` turns this off).
+- **Every server action** validates input (zod) and checks role and data scope on the server.
+- **AI privacy**: the AI never receives phone numbers, PAN, Aadhaar or emails, and customer names are removed from typed text before it is sent. "Ask your data" sends totals only. Note: on Google's free Gemini tier, prompts may be used to improve Google's products, so use a paid (billing-enabled) key for production.
+- **Consent and Do-Not-Call (DPDP Act)**: a lead can be called or messaged only when consent is on record. Do-Not-Call numbers go on a permanent, hash-only suppression list that survives deletion, so the number cannot be re-imported or called again.
+- **Retention and erasure** (Settings → Admin): delete old Not Interested / Rejected leads after a review step, or erase one customer by phone number on request. Both are audited; an erasure entry holds no name or number.
+- **Audit log**: sign-ins (and failures), sign-outs, password and role changes, payout share changes, number use, exports, imports, payouts, purges, in plain sentences.
 
 ## Run locally
 
+You need Node 20+ and a PostgreSQL database (local Postgres, or a free Neon database).
+
 ```bash
 npm install
-cp .env.example .env      # then fill ENCRYPTION_KEY and HASH_KEY (command is in the file)
-npm run setup             # creates the database and loads demo data
+cp .env.example .env      # set DATABASE_URL, ENCRYPTION_KEY and HASH_KEY (commands are in the file)
+npm run setup             # creates the tables and loads demo data
 npm run dev               # open http://localhost:3000
 ```
 
 Demo logins (password `Demo@12345`): `admin@agency.in`, `tl@agency.in`, `agent@agency.in`.
-**Change these before real use** (Team page → reset password, or remove the demo users).
+**Change these before real use** (Team page → reset password, or deactivate the demo users).
 
-To enable AI, create a Google Gemini API key at https://aistudio.google.com/apikey and put it in `GEMINI_API_KEY`. The default model is `gemini-3.5-flash-lite` (low cost); change it with `AI_MODEL`. Without a key, every AI feature falls back to built-in rules, so the app still works.
+To enable AI, create a Google Gemini API key at https://aistudio.google.com/apikey and put it in `GEMINI_API_KEY`. The default model is `gemini-3.5-flash-lite` (low cost); change it with `AI_MODEL`. Without a key every AI feature falls back to built-in rules and is marked "Quick answer", so the app still works.
 
-## Production
+### Environment variables
 
-1. Use PostgreSQL: in `prisma/schema.prisma` set `provider = "postgresql"` and `DATABASE_URL` to your database (e.g. Neon, Supabase, RDS).
-2. Set `COOKIE_SECURE="true"` and serve over HTTPS.
-3. Keep `ENCRYPTION_KEY` and `HASH_KEY` safe and backed up. If they are lost, stored phone numbers cannot be read.
-4. `npm run build && npm start` (or deploy to Vercel / any Node host). Run `npx prisma db push` once against the production database. Do **not** run the seed in production.
+| Variable | Needed | What it is |
+|---|---|---|
+| `DATABASE_URL` | yes | PostgreSQL connection string |
+| `ENCRYPTION_KEY` | yes | 32 random bytes, base64. Encrypts phone numbers. **Back it up**: without it stored numbers cannot be read |
+| `HASH_KEY` | yes | 32 random bytes, base64. Used for duplicate checks and the Do-Not-Call list |
+| `GEMINI_API_KEY` | no | Turns AI on |
+| `AI_MODEL` | no | Gemini model name (default `gemini-3.5-flash-lite`) |
+| `TRUST_PROXY` | no | Set `"true"` only behind your own reverse proxy that sets `X-Real-IP`. Vercel is detected automatically. Otherwise forwarded IP headers are ignored because clients can fake them |
+| `COOKIE_SECURE` | no | Cookies are Secure in production by default. Set `"false"` only for plain-http testing |
+| `CSP_STRICT` | no | `"false"` turns off the nonce-based script policy (on by default) |
+
+## Deploy on Vercel with Neon
+
+1. In Vercel, import this GitHub repository as a new project.
+2. Storage → add a **Neon** Postgres database and connect it to the project (this sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`).
+3. Project → Settings → Environment Variables: add `ENCRYPTION_KEY` and `HASH_KEY` (generate each with `openssl rand -base64 32`), and `GEMINI_API_KEY` if you want AI.
+4. Deploy. The `vercel-build` script runs `prisma generate`, creates or updates the tables with `prisma db push`, then builds.
+5. Create your first admin against the production database (never the demo seed, which wipes all data and refuses to run on a database that already has users):
+   `ADMIN_EMAIL=you@agency.in ADMIN_PASSWORD='a-long-password-1' ADMIN_NAME='Your Name' DATABASE_URL=... npm run create-admin`
+
+Any Node host works the same way: set the variables, run `npx prisma db push`, then `npm run build && npm start` behind HTTPS.
+
+**Health check**: `GET /api/health` returns `200 {"ok":true}` when the app can reach the database (503 otherwise). It needs no sign-in and exposes no data, so point your uptime monitor at it.
+
+**Schema changes**: `prisma db push` keeps things simple while the app is young. Once real data is in, switch to `prisma migrate` so every change is reviewed and repeatable.
 
 ## GroMo integration note
 
@@ -54,4 +80,6 @@ GroMo has no public API that we could find, so approvals and payouts come into t
 
 ## Tech
 
-Next.js 16 (App Router, server actions) · TypeScript · Tailwind CSS v4 · Prisma · SQLite/PostgreSQL · Google Gemini API · Recharts · Vitest.
+Next.js 16 (App Router, server actions) · TypeScript · Tailwind CSS v4 · Prisma · PostgreSQL · Google Gemini API · Recharts · Vitest.
+
+Checks: `npm run lint` (type check) and `npm test` (unit tests).

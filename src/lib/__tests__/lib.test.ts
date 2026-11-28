@@ -117,7 +117,8 @@ describe("redact", () => {
     expect(out).not.toMatch(/9876543210|98765 43210|ABCDE1234F|1234 5678 9012|a\.b@x\.com/);
     expect(out).toContain("[PHONE]");
     expect(out).toContain("[PAN]");
-    expect(out).toContain("[AADHAAR]");
+    expect(out).toContain("[ID]");
+    expect(out).not.toMatch(/\d{10}/);
     expect(out).toContain("[EMAIL]");
     expect(out).toContain("45000");
   });

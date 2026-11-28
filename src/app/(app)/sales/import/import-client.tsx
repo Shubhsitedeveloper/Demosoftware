@@ -4,36 +4,29 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import Papa from "papaparse";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, FileSpreadsheet, RefreshCw, Upload, AlertTriangle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, FileSpreadsheet, RefreshCw, Upload, AlertTriangle, ShieldAlert } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Table, Stat } from "@/components/ui/misc";
-import { SALE_STATUS_LABEL, SALE_STATUS_TONE, type SaleStatus } from "@/lib/constants";
-import { formatINR, formatNum } from "@/lib/format";
+import { SALE_STATUSES, SALE_STATUS_LABEL, SALE_STATUS_TONE, type SaleStatus } from "@/lib/constants";
+import { detectReportColumns, type ReportField } from "@/lib/report-columns";
+import { formatINR, formatNum, plural } from "@/lib/format";
 import { applyReport, previewReport, type Preview, type ReportRow } from "./actions";
 
-const FIELDS = [
-  { key: "reference", label: "GroMo reference / Application ID", hint: "Most reliable match", patterns: [/ref/, /application/, /app.?id/, /lead.?id/, /order/, /txn/, /^id$/] },
-  { key: "phone", label: "Customer mobile", hint: "Used when there is no reference", patterns: [/mobile/, /phone/, /contact/, /number/, /msisdn/] },
-  { key: "status", label: "Status", hint: "Approved / Rejected / Pending", patterns: [/status/, /stage/, /result/, /state/] },
-  { key: "payout", label: "Payout amount", hint: "Optional. Defaults to the card commission", patterns: [/payout/, /earning/, /commission/, /amount/, /incentive/] },
-  { key: "product", label: "Card / product name", hint: "Optional", patterns: [/product/, /card/, /offer/, /plan/, /scheme/] },
-  { key: "date", label: "Date", hint: "Optional", patterns: [/date/, /time/, /updated/, /created/] },
-] as const;
-type FieldKey = (typeof FIELDS)[number]["key"];
+const FIELDS: { key: ReportField; label: string; hint: string }[] = [
+  { key: "reference", label: "GroMo reference / Application ID", hint: "Most reliable match" },
+  { key: "phone", label: "Customer mobile", hint: "Used when there is no reference" },
+  { key: "status", label: "Status", hint: "Approved / Rejected / Pending" },
+  { key: "payout", label: "Payout amount", hint: "Optional. Empty keeps the current amount" },
+  { key: "product", label: "Card / product name", hint: "Optional. Helps when a customer has 2 cards" },
+  { key: "date", label: "Date", hint: "Optional. Used as the decision date" },
+];
+type FieldKey = ReportField;
+type Choice = SaleStatus | "SKIP";
 
-function autoDetect(headers: string[]): Record<FieldKey, string> {
-  const out = {} as Record<FieldKey, string>;
-  const used = new Set<string>();
-  for (const f of FIELDS) {
-    const h = headers.find((h) => !used.has(h) && f.patterns.some((p) => p.test(h.toLowerCase())));
-    out[f.key] = h ?? "";
-    if (h) used.add(h);
-  }
-  return out;
-}
+const EARNING_FROM = { report: "from report", kept: "kept as is", card: "card commission" } as const;
 
 export function ReportImport() {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -42,7 +35,9 @@ export function ReportImport() {
   const [data, setData] = useState<Record<string, string>[]>([]);
   const [map, setMap] = useState<Record<FieldKey, string>>({ reference: "", phone: "", status: "", payout: "", product: "", date: "" });
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [done, setDone] = useState<{ matched: number; changed: number; unmatched: number } | null>(null);
+  const [done, setDone] = useState<{ updated: number; unchanged: number; held: number; unmatched: number; corrections: number } | null>(null);
+  const [statusMap, setStatusMap] = useState<Record<string, Choice>>({});
+  const [allowCorrections, setAllowCorrections] = useState(false);
   const [pending, start] = useTransition();
 
   const onFile = (file: File) => {
@@ -59,7 +54,9 @@ export function ReportImport() {
         if (!hs.length || !res.data.length) return toast.error("No data found in the file. Check that it is a CSV.");
         setHeaders(hs);
         setData(res.data);
-        setMap(autoDetect(hs));
+        setMap(detectReportColumns(hs));
+        setStatusMap({});
+        setAllowCorrections(false);
       },
       error: () => toast.error("Could not read the file"),
     });
@@ -77,19 +74,20 @@ export function ReportImport() {
 
   const canPreview = !!map.status && (!!map.reference || !!map.phone);
 
-  const doPreview = () =>
+  const runPreview = (sm: Record<string, Choice>, allow: boolean) =>
     start(async () => {
-      const res = await previewReport(rows);
+      const res = await previewReport(rows, { statusMap: sm, allowCorrections: allow });
       if (!res.ok) return void toast.error(res.error);
       setPreview(res.data);
     });
+  const doPreview = () => runPreview(statusMap, allowCorrections);
 
   const doApply = () =>
     start(async () => {
-      const res = await applyReport(rows);
+      const res = await applyReport(rows, { statusMap, allowCorrections });
       if (!res.ok) return void toast.error(res.error);
       setDone(res.data);
-      toast.success(`${res.data.changed} sales updated`);
+      toast.success(`${plural(res.data.updated, "sale")} updated`);
     });
 
   const reset = () => {
@@ -98,6 +96,8 @@ export function ReportImport() {
     setPreview(null);
     setDone(null);
     setFileName("");
+    setStatusMap({});
+    setAllowCorrections(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
@@ -108,9 +108,10 @@ export function ReportImport() {
           <span className="mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-success-soft text-success"><CheckCircle2 className="h-7 w-7" /></span>
           <h2 className="text-lg font-semibold">Report applied</h2>
           <p className="mt-1 text-sm text-fg-muted">
-            {formatNum(done.matched)} rows matched, {formatNum(done.changed)} sales updated, {formatNum(done.unmatched)} rows not matched.
+            {plural(done.updated, "sale")} updated, {formatNum(done.unchanged)} already up to date, {formatNum(done.held)} held back, {formatNum(done.unmatched)} not matched.
+            {done.corrections > 0 && <> {plural(done.corrections, "decided sale")} corrected.</>}
           </p>
-          <div className="mt-6 flex gap-2">
+          <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Link href="/sales" className={buttonClass("primary")}>View sales</Link>
             <Button variant="outline" onClick={reset}>Upload another file</Button>
           </div>
@@ -139,6 +140,19 @@ export function ReportImport() {
             <span className="text-xs text-fg-subtle">{fileName ? `${formatNum(data.length)} rows found` : ".csv · up to 5 MB · up to 5,000 rows"}</span>
             <input ref={fileRef} type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
           </label>
+          <details className="mt-4 rounded-xl border border-border bg-surface-2/40 px-4 py-3 text-sm">
+            <summary className="cursor-pointer font-medium">Which columns does the file need?</summary>
+            <ul className="mt-3 space-y-1.5 text-fg-muted">
+              <li><span className="font-medium text-fg">Status</span> (required): Approved, Rejected, Pending, KYC Incomplete and similar.</li>
+              <li><span className="font-medium text-fg">Application ID / reference</span> or <span className="font-medium text-fg">customer mobile</span> (one is required) to find the sale.</li>
+              <li><span className="font-medium text-fg">Payout amount</span> (optional): "2000", "Rs. 2,000" and "₹2,000.00" all work. Empty keeps the amount already saved.</li>
+              <li><span className="font-medium text-fg">Card name</span> and <span className="font-medium text-fg">date</span> (optional, date as DD/MM/YYYY).</li>
+            </ul>
+            <p className="mt-3 text-fg-muted">Column names do not have to match exactly. You confirm them in step 2, and nothing changes until you press Apply in step 3.</p>
+            <a href="/sales/import/sample" className={buttonClass("outline", "sm", "mt-3")}>
+              <Download className="h-3.5 w-3.5" aria-hidden /> Download sample file
+            </a>
+          </details>
         </CardBody>
       </Card>
 
@@ -175,47 +189,115 @@ export function ReportImport() {
         <Card className="animate-in">
           <CardHeader
             title="3. Review and apply"
-            description="Applying updates the status and earnings of every matched sale."
-            action={<Button onClick={doApply} loading={pending} disabled={!preview.matched.length}>Apply {formatNum(preview.matched.length)} updates</Button>}
+            description="Nothing has changed yet. Applying updates the status and earnings of the sales listed under Will update."
+            action={<Button onClick={doApply} loading={pending} disabled={!preview.updates.length || preview.unknownStatuses.length > 0}>Apply {plural(preview.updates.length, "update")}</Button>}
           />
           <CardBody className="space-y-5">
-            <div className="grid grid-cols-3 gap-3">
-              <Stat label="Total rows" value={formatNum(preview.total)} />
-              <Stat label="Matched" value={formatNum(preview.matched.length)} tone="success" />
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat label="Will update" value={formatNum(preview.updates.length)} tone="success" />
+              <Stat label="Already up to date" value={formatNum(preview.unchanged)} tone="info" />
+              <Stat label="Held back" value={formatNum(preview.held.length)} tone="warning" />
               <Stat label="Not matched" value={formatNum(preview.unmatched.length)} tone="danger" />
             </div>
-            {preview.matched.length > 0 && (
-              <div className="overflow-hidden rounded-xl border border-border">
-                <Table>
-                  <thead className="bg-surface-2">
-                    <tr><th>Row</th><th>Customer</th><th>Card</th><th>Agent</th><th>Status</th><th className="text-right">Payout</th><th>Match</th></tr>
-                  </thead>
-                  <tbody>
-                    {preview.matched.slice(0, 200).map((m) => (
-                      <tr key={m.saleId}>
-                        <td className="tnum text-fg-subtle">{m.row}</td>
-                        <td className="font-medium">{m.leadName}</td>
-                        <td className="text-fg-muted">{m.card}</td>
-                        <td className="text-fg-muted">{m.agent}</td>
-                        <td className="whitespace-nowrap">
-                          <span className="text-xs text-fg-subtle">{SALE_STATUS_LABEL[m.from as SaleStatus] ?? m.from} → </span>
-                          <Badge tone={SALE_STATUS_TONE[m.to]}>{SALE_STATUS_LABEL[m.to]}</Badge>
-                        </td>
-                        <td className="tnum text-right">{m.earning != null ? formatINR(m.earning) : "—"}</td>
-                        <td><Badge tone={m.by === "reference" ? "success" : "info"}>{m.by === "reference" ? "Reference" : "Mobile"}</Badge></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-                {preview.matched.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-subtle">Showing the first 200 rows</p>}
+
+            {preview.unknownStatuses.length > 0 && (
+              <div className="rounded-xl border border-warning/40 bg-warning-soft/60 p-4">
+                <h3 className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-warning" aria-hidden /> Statuses we do not recognise</h3>
+                <p className="mt-1 text-sm text-fg-muted">We never guess when money is involved. Tell us what each one means, then preview again.</p>
+                <ul className="mt-3 space-y-2">
+                  {preview.unknownStatuses.map((u) => (
+                    <li key={u.key} className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor={`st-${u.key}`} className="min-w-0 text-sm"><span className="font-medium break-words">"{u.text}"</span> <span className="text-fg-muted">· {plural(u.rows, "row")}</span></label>
+                      <Select id={`st-${u.key}`} className="w-full sm:w-48" value={statusMap[u.key] ?? ""} onChange={(e) => setStatusMap({ ...statusMap, [u.key]: e.target.value as Choice })}>
+                        <option value="" disabled>Choose…</option>
+                        {SALE_STATUSES.map((st) => <option key={st} value={st}>{SALE_STATUS_LABEL[st]}</option>)}
+                        <option value="SKIP">Skip these rows</option>
+                      </Select>
+                    </li>
+                  ))}
+                </ul>
+                <Button className="mt-3" size="sm" onClick={doPreview} loading={pending} disabled={preview.unknownStatuses.some((u) => !statusMap[u.key])}>Preview again</Button>
               </div>
             )}
-            {preview.unmatched.length > 0 && (
+
+            {(preview.held.length > 0 || allowCorrections) && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-4">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]"
+                  checked={allowCorrections}
+                  disabled={pending}
+                  onChange={(e) => { setAllowCorrections(e.target.checked); runPreview(statusMap, e.target.checked); }}
+                />
+                <span className="text-sm">
+                  <span className="flex items-center gap-1.5 font-medium"><ShieldAlert className="h-4 w-4 text-warning" aria-hidden /> Allow status corrections</span>
+                  <span className="mt-0.5 block text-fg-muted">Lets this report change sales that are already Approved or Rejected in the CRM (for example Approved back to Pending). An approved sale that is reversed loses its earning. Leave this off unless GroMo really corrected a decision.</span>
+                </span>
+              </label>
+            )}
+
+            {preview.updates.length > 0 && (
               <div>
-                <h3 className="mb-2 text-sm font-semibold text-danger">Rows not matched</h3>
+                <h3 className="mb-2 text-sm font-semibold">Will update</h3>
                 <div className="overflow-hidden rounded-xl border border-border">
                   <Table>
-                    <thead className="bg-surface-2"><tr><th>Row</th><th>Reference</th><th>Mobile</th><th>Status</th><th>Reason</th></tr></thead>
+                    <thead className="bg-surface-2">
+                      <tr><th scope="col">Row</th><th scope="col">Customer</th><th scope="col">Card</th><th scope="col">Agent</th><th scope="col">Status</th><th scope="col" className="text-right">GroMo payout</th><th scope="col">Matched by</th></tr>
+                    </thead>
+                    <tbody>
+                      {preview.updates.slice(0, 200).map((m) => (
+                        <tr key={m.saleId}>
+                          <td className="tnum text-fg-subtle">{m.row}</td>
+                          <td className="font-medium">{m.leadName}</td>
+                          <td className="text-fg-muted">{m.card}</td>
+                          <td className="text-fg-muted">{m.agent}</td>
+                          <td className="whitespace-nowrap">
+                            {m.from !== m.to && <span className="text-xs text-fg-muted">{SALE_STATUS_LABEL[m.from]} → </span>}
+                            <Badge tone={SALE_STATUS_TONE[m.to]}>{SALE_STATUS_LABEL[m.to]}</Badge>
+                            {m.correction && <Badge tone="warning" className="ml-1">Correction</Badge>}
+                          </td>
+                          <td className="tnum text-right whitespace-nowrap">
+                            {m.earning != null ? <>{formatINR(m.earning)} <span className="text-xs text-fg-muted">({m.earningFrom ? EARNING_FROM[m.earningFrom] : ""})</span></> : "—"}
+                          </td>
+                          <td><Badge tone={m.by === "reference" ? "success" : "info"}>{m.by === "reference" ? "Reference" : "Mobile"}</Badge></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                  {preview.updates.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-muted">Showing the first 200 of {formatNum(preview.updates.length)} rows. All of them will be applied.</p>}
+                </div>
+              </div>
+            )}
+
+            {preview.held.length > 0 && (
+              <div>
+                <h3 className="mb-2 text-sm font-semibold text-warning">Held back (not changed)</h3>
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <Table>
+                    <thead className="bg-surface-2"><tr><th scope="col">Row</th><th scope="col">Customer</th><th scope="col">Card</th><th scope="col">In CRM</th><th scope="col">In report</th><th scope="col">Why</th></tr></thead>
+                    <tbody>
+                      {preview.held.slice(0, 200).map((h) => (
+                        <tr key={h.saleId}>
+                          <td className="tnum text-fg-subtle">{h.row}</td>
+                          <td className="font-medium">{h.leadName}</td>
+                          <td className="text-fg-muted">{h.card}</td>
+                          <td><Badge tone={SALE_STATUS_TONE[h.from]}>{SALE_STATUS_LABEL[h.from]}</Badge></td>
+                          <td><Badge tone={SALE_STATUS_TONE[h.to]}>{SALE_STATUS_LABEL[h.to]}</Badge></td>
+                          <td className="text-fg-muted">{h.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </div>
+              </div>
+            )}
+
+            {preview.unmatched.length > 0 && (
+              <div>
+                <h3 className="mb-2 text-sm font-semibold text-danger">Not matched (not changed)</h3>
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <Table>
+                    <thead className="bg-surface-2"><tr><th scope="col">Row</th><th scope="col">Reference</th><th scope="col">Mobile</th><th scope="col">Status in file</th><th scope="col">Reason</th></tr></thead>
                     <tbody>
                       {preview.unmatched.slice(0, 200).map((u) => (
                         <tr key={u.row}>
@@ -228,6 +310,7 @@ export function ReportImport() {
                       ))}
                     </tbody>
                   </Table>
+                  {preview.unmatched.length > 200 && <p className="border-t border-border px-4 py-2 text-xs text-fg-muted">Showing the first 200 of {formatNum(preview.unmatched.length)} rows.</p>}
                 </div>
               </div>
             )}

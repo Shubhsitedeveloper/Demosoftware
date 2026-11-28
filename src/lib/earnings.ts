@@ -1,7 +1,8 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { monthRange } from "./format";
+import { payoutBalance } from "./sales-core";
 
 export type Funnel = {
   calls: number;
@@ -16,7 +17,11 @@ export type Funnel = {
 
 const userFilter = (ids: string[] | null) => (ids === null ? {} : { userId: { in: ids } });
 
-/** Funnel numbers for a set of users (null = everyone) in [from, to). */
+/**
+ * Funnel numbers for a set of users (null = everyone) in [from, to).
+ * DATE RULE used everywhere in the app: calls by call time, links by the date
+ * the link was sent, approvals / rejections / earnings by the decision date.
+ */
 export async function funnelStats(userIds: string[] | null, from: Date, to: Date): Promise<Funnel> {
   const uf = userFilter(userIds);
   const [calls, connected, linksSent, applied, approvedAgg, rejected] = await Promise.all([
@@ -49,6 +54,7 @@ export type LeaderRow = {
   userId: string;
   name: string;
   role: string;
+  active: boolean;
   calls: number;
   linksSent: number;
   approved: number;
@@ -57,15 +63,17 @@ export type LeaderRow = {
   target: { sales: number; earning: number; callsPerDay: number } | null;
 };
 
-/** Per-user monthly performance, sorted by earning desc. */
+/**
+ * Per-user monthly performance, sorted by earning desc. Deactivated users stay
+ * in the list for any month in which they have calls, links or approvals, so
+ * totals always match the dashboard and the payout sheet.
+ */
 export async function getLeaderboard(monthKey: string, userIds: string[] | null): Promise<LeaderRow[]> {
   const { start, end } = monthRange(monthKey);
-  const userWhere: Prisma.UserWhereInput = {
-    active: true,
-    role: { in: ["AGENT", "TEAM_LEADER"] },
-    ...(userIds === null ? {} : { id: { in: userIds } }),
-  };
-  const users = await db.user.findMany({ where: userWhere, select: { id: true, name: true, role: true } });
+  const users = await db.user.findMany({
+    where: { role: { in: ["AGENT", "TEAM_LEADER"] }, ...(userIds === null ? {} : { id: { in: userIds } }) },
+    select: { id: true, name: true, role: true, active: true },
+  });
   const ids = users.map((u) => u.id);
   const [calls, links, approved, targets] = await Promise.all([
     db.activity.groupBy({ by: ["userId"], where: { userId: { in: ids }, type: "CALL", createdAt: { gte: start, lt: end } }, _count: true }),
@@ -76,7 +84,7 @@ export async function getLeaderboard(monthKey: string, userIds: string[] | null)
       _count: true,
       _sum: { earning: true, agentPayout: true },
     }),
-    db.target.findMany({ where: { userId: { in: ids }, month: monthKey } }),
+    targetsFor(ids, monthKey),
   ]);
   const cm = new Map(calls.map((c) => [c.userId, c._count]));
   const lm = new Map(links.map((c) => [c.userId, c._count]));
@@ -90,6 +98,7 @@ export async function getLeaderboard(monthKey: string, userIds: string[] | null)
         userId: u.id,
         name: u.name,
         role: u.role,
+        active: u.active,
         calls: cm.get(u.id) ?? 0,
         linksSent: lm.get(u.id) ?? 0,
         approved: a?._count ?? 0,
@@ -98,7 +107,8 @@ export async function getLeaderboard(monthKey: string, userIds: string[] | null)
         target: t ? { sales: t.sales, earning: t.earning, callsPerDay: t.callsPerDay } : null,
       };
     })
-    .sort((x, y) => y.earning - x.earning || y.approved - x.approved || y.calls - x.calls);
+    .filter((r) => r.active || r.calls > 0 || r.linksSent > 0 || r.approved > 0)
+    .sort((x, y) => y.earning - x.earning || y.approved - x.approved || y.calls - x.calls || x.name.localeCompare(y.name));
 }
 
 /** Last n month keys (YYYY-MM) ending with current IST month. */
@@ -120,6 +130,9 @@ export type PayoutRow = {
   userId: string;
   name: string;
   role: string;
+  active: boolean;
+  /** Admin-owned ("direct agency") sales: the agency keeps 100%, nothing is payable. */
+  direct: boolean;
   payoutShare: number;
   approvals: number;
   gross: number;
@@ -127,48 +140,103 @@ export type PayoutRow = {
   margin: number;
   paid: number;
   due: number;
+  /** Paid more than earned (usually because an approved sale was reversed after payment). */
+  overpaid: number;
+  /** Balance left from all earlier months: positive = still unpaid, negative = overpaid then. */
+  carried: number;
 };
 
-/** Per-agent payout sheet for a month. */
+/** What each user was still owed (+) or had been overpaid (−) across every month before `monthKey`. */
+export async function carriedBalances(monthKey: string, userIds: string[]): Promise<Map<string, number>> {
+  const { start } = monthRange(monthKey);
+  const [earned, paid] = await Promise.all([
+    db.sale.groupBy({ by: ["userId"], where: { userId: { in: userIds }, status: "APPROVED", decidedAt: { lt: start } }, _sum: { agentPayout: true } }),
+    db.payout.groupBy({ by: ["userId"], where: { userId: { in: userIds }, month: { lt: monthKey }, voidedAt: null }, _sum: { amount: true } }),
+  ]);
+  const out = new Map<string, number>();
+  for (const e of earned) out.set(e.userId, e._sum.agentPayout ?? 0);
+  for (const p of paid) out.set(p.userId, (out.get(p.userId) ?? 0) - (p._sum.amount ?? 0));
+  return out;
+}
+
+/** Per-agent payout sheet for a month. Voided payouts are ignored. */
 export async function payoutSheet(monthKey: string, userIds: string[] | null): Promise<PayoutRow[]> {
   const { start, end } = monthRange(monthKey);
   const users = await db.user.findMany({
-    where: { role: { in: ["AGENT", "TEAM_LEADER"] }, ...(userIds === null ? {} : { id: { in: userIds } }) },
+    where: userIds === null ? {} : { id: { in: userIds } },
     select: { id: true, name: true, role: true, payoutShare: true, active: true },
     orderBy: { name: "asc" },
   });
   const ids = users.map((u) => u.id);
-  const [agg, paid] = await Promise.all([
+  const [carry, agg, paid] = await Promise.all([
+    carriedBalances(monthKey, ids),
     db.sale.groupBy({
       by: ["userId"],
       where: { userId: { in: ids }, status: "APPROVED", decidedAt: { gte: start, lt: end } },
       _count: true,
       _sum: { earning: true, agentPayout: true },
     }),
-    db.payout.groupBy({ by: ["userId"], where: { userId: { in: ids }, month: monthKey }, _sum: { amount: true } }),
+    db.payout.groupBy({ by: ["userId"], where: { userId: { in: ids }, month: monthKey, voidedAt: null }, _sum: { amount: true } }),
   ]);
   const am = new Map(agg.map((a) => [a.userId, a]));
   const pm = new Map(paid.map((p) => [p.userId, p._sum.amount ?? 0]));
   return users
     .map((u) => {
       const a = am.get(u.id);
+      const direct = u.role === "ADMIN";
       const gross = a?._sum.earning ?? 0;
-      const share = a?._sum.agentPayout ?? 0;
+      const share = direct ? 0 : (a?._sum.agentPayout ?? 0);
       const p = pm.get(u.id) ?? 0;
       return {
         userId: u.id,
-        name: u.name,
+        name: direct ? `${u.name} (agency direct)` : u.name,
         role: u.role,
-        payoutShare: u.payoutShare,
+        active: u.active,
+        direct,
+        payoutShare: direct ? 0 : u.payoutShare,
         approvals: a?._count ?? 0,
         gross,
         share,
         margin: gross - share,
         paid: p,
-        due: Math.max(0, share - p),
-        active: u.active,
+        ...payoutBalance(share, p),
+        carried: direct ? 0 : (carry.get(u.id) ?? 0),
       };
     })
-    .filter((r) => r.active || r.approvals > 0 || r.paid > 0)
-    .map(({ active: _a, ...r }) => r);
+    // admins appear only when they made sales themselves; deactivated users only when the month has data for them
+    .filter((r) => (r.direct ? r.approvals > 0 : r.active || r.approvals > 0 || r.paid > 0 || r.carried !== 0));
+}
+
+export type DayPoint = { key: string; label: string; calls: number; links: number; approvals: number };
+
+/** Per-day counts for the last `n` IST days, grouped in the database (no row loading). */
+export async function dailyTrend(userIds: string[] | null, firstDay: Date, n: number): Promise<DayPoint[]> {
+  const uf = (col: string) => (userIds === null ? Prisma.empty : Prisma.sql`AND ${Prisma.raw(col)} IN (${Prisma.join(userIds.length ? userIds : [""])})`);
+  type Row = { d: string; n: bigint | number };
+  const day = (col: string) => Prisma.raw(`to_char(${col} + interval '330 minutes', 'YYYY-MM-DD')`);
+  const [calls, links, approvals] = await Promise.all([
+    db.$queryRaw<Row[]>`SELECT ${day(`"createdAt"`)} AS d, COUNT(*) AS n FROM "Activity" WHERE "type" = 'CALL' AND "createdAt" >= ${firstDay} ${uf(`"userId"`)} GROUP BY 1`,
+    db.$queryRaw<Row[]>`SELECT ${day(`"sentAt"`)} AS d, COUNT(*) AS n FROM "Sale" WHERE "sentAt" >= ${firstDay} ${uf(`"userId"`)} GROUP BY 1`,
+    db.$queryRaw<Row[]>`SELECT ${day(`"decidedAt"`)} AS d, COUNT(*) AS n FROM "Sale" WHERE "status" = 'APPROVED' AND "decidedAt" >= ${firstDay} ${uf(`"userId"`)} GROUP BY 1`,
+  ]);
+  const m = (rows: Row[]) => new Map(rows.map((r) => [r.d, Number(r.n)]));
+  const [cm, lm, am] = [m(calls), m(links), m(approvals)];
+  const fmt = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(firstDay.getTime() + i * 86400000 + 6 * 3600000);
+    const key = new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+    return { key, label: fmt.format(d), calls: cm.get(key) ?? 0, links: lm.get(key) ?? 0, approvals: am.get(key) ?? 0 };
+  });
+}
+
+/** A user's target for a month; when none is set it carries forward from the latest earlier month. */
+export async function targetFor(userId: string, month: string) {
+  return db.target.findFirst({ where: { userId, month: { lte: month } }, orderBy: { month: "desc" } });
+}
+
+/** Same as targetFor, for many users at once (null ids = everyone). */
+export async function targetsFor(ids: string[] | null, month: string) {
+  const rows = await db.target.findMany({ where: { month: { lte: month }, ...(ids ? { userId: { in: ids } } : {}) }, orderBy: { month: "desc" } });
+  const seen = new Set<string>();
+  return rows.filter((t) => (seen.has(t.userId) ? false : (seen.add(t.userId), true)));
 }

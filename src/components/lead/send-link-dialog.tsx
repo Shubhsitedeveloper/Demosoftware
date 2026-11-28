@@ -3,11 +3,11 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Copy, MessageCircle, Send, Sparkles } from "lucide-react";
+import { Copy, MessageCircle, Send, ShieldAlert, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Select, Textarea } from "@/components/ui/input";
-import { Dialog } from "./dialog";
-import { buildMessageAction, sendLinkAction } from "./actions";
+import { Dialog } from "@/components/ui/dialog";
+import { buildMessageAction, linkOptionsAction, sendLinkAction } from "./actions";
 
 export type SendLinkProps = {
   leadId: string;
@@ -18,12 +18,26 @@ export type SendLinkProps = {
   open: boolean;
   onClose: () => void;
   defaultProductId?: string;
+  /** Called after a link was recorded (calling mode uses it to keep the queue card fresh). */
+  onSent?: (productId: string) => void;
+  /** Label of the trigger button (SendLinkButton only). */
+  label?: string;
+  size?: "md" | "lg";
+  variant?: "primary" | "outline" | "secondary";
 };
 
-export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, onClose, defaultProductId }: SendLinkProps) {
+// Templates that confirm a result ("Application received", "Card approved") are not link messages.
+const NOT_A_LINK = /approved|received|congrat|thank you for applying/i;
+
+export function SendLinkDialog({ leadId, products, templates: allTemplates, aiOn, dnc, open, onClose, defaultProductId, onSent }: SendLinkProps) {
   const router = useRouter();
   const [productId, setProductId] = useState(defaultProductId ?? products[0]?.id ?? "");
+  // Until the server confirms which templates carry the link, hide the obvious non-link ones by name.
+  const [options, setOptions] = useState<{ templates: { id: string; name: string; followUp: boolean }[]; sentProductIds: string[]; block: string | null } | null>(null);
+  const templates = options?.templates ?? allTemplates.filter((t) => !NOT_A_LINK.test(t.name)).map((t) => ({ ...t, followUp: /follow|remind/i.test(t.name) }));
+  const alreadySent = !!options?.sentProductIds.includes(productId);
   const [source, setSource] = useState<string>(templates[0]?.id ?? "AI");
+  const [touched, setTouched] = useState(false);
   const [lang, setLang] = useState("English");
   const [message, setMessage] = useState("");
   const [link, setLink] = useState("");
@@ -32,8 +46,25 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
   const [sending, startSend] = useTransition();
 
   useEffect(() => {
-    if (open) setProductId(defaultProductId ?? products[0]?.id ?? "");
-  }, [open, defaultProductId, products]);
+    if (!open) return;
+    setProductId(defaultProductId ?? products[0]?.id ?? "");
+    setTouched(false);
+    setOptions(null);
+    setMessage("");
+    setLink("");
+    setError(null);
+    let live = true;
+    void linkOptionsAction(leadId).then((r) => { if (live && r.ok) setOptions(r.data); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, leadId]);
+
+  // Default message: a reminder when this card's link was already sent, otherwise the first link template.
+  useEffect(() => {
+    if (!open || !options || touched) return;
+    const pick = (alreadySent ? options.templates.find((t) => t.followUp) : options.templates.find((t) => !t.followUp)) ?? options.templates[0];
+    setSource(pick?.id ?? "AI");
+  }, [open, options, alreadySent, touched]);
 
   function build(useAi = source === "AI") {
     if (!productId) return;
@@ -48,11 +79,12 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
 
   // Auto-build from template when product/template changes (AI only on click)
   useEffect(() => {
-    if (open && productId && source !== "AI") build(false);
+    if (open && options && !options.block && productId && source !== "AI") build(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, productId, source]);
+  }, [open, options, productId, source]);
 
   function send(channel: "WHATSAPP" | "COPY") {
+    if (sending) return;
     // Open the window synchronously (popup blockers), then point it at the dial URL.
     const win = channel === "WHATSAPP" ? window.open("about:blank", "_blank") : null;
     startSend(async () => {
@@ -64,13 +96,15 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
       } else {
         try { await navigator.clipboard.writeText(message); toast.success("Message copied"); } catch { toast.error("Could not copy. Select the text and copy it manually."); }
       }
-      toast.success("Link recorded. Lead moved to Link Sent.");
+      toast.success(r.data.resent ? "Reminder recorded on the lead." : "Link recorded. Mark it as applied once the customer finishes the form.");
+      onSent?.(productId);
       onClose();
       router.refresh();
     });
   }
 
   const selected = products.find((p) => p.id === productId);
+  const block = dnc ? "This customer is on the Do-Not-Call list." : options?.block ?? null;
   return (
     <Dialog
       open={open}
@@ -79,22 +113,34 @@ export function SendLinkDialog({ leadId, products, templates, aiOn, dnc, open, o
       description="Send the application link to the customer on WhatsApp. Every link sent is recorded."
       footer={
         <>
-          <Button variant="outline" onClick={() => send("COPY")} disabled={!message || sending || dnc}><Copy className="h-4 w-4" /> Copy message</Button>
-          <Button variant="success" onClick={() => send("WHATSAPP")} loading={sending} disabled={!message || dnc}>
+          <Button variant="outline" onClick={() => send("COPY")} disabled={!message || sending || !!block}><Copy className="h-4 w-4" /> Copy message</Button>
+          <Button variant="success" onClick={() => send("WHATSAPP")} loading={sending} disabled={!message || !!block}>
             {!sending && <MessageCircle className="h-4 w-4" />} Send on WhatsApp
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Card" htmlFor="sl-card" hint={selected && !selected.hasLink ? "You have no personal GroMo link saved, so the agency default link will be used" : undefined}>
+        {block && (
+          <p className="flex items-start gap-2 rounded-xl bg-warning-soft px-3 py-2.5 text-[13px] text-warning" role="alert">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {block}
+          </p>
+        )}
+        <Field
+          label="Card"
+          htmlFor="sl-card"
+          hint={[
+            alreadySent ? "You already sent this card's link to this customer. This will be recorded as a reminder." : null,
+            selected && !selected.hasLink ? "You have no personal GroMo link saved, so the agency default link will be used." : null,
+          ].filter(Boolean).join(" ") || undefined}
+        >
           <Select id="sl-card" value={productId} onChange={(e) => setProductId(e.target.value)}>
             {products.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </Select>
         </Field>
-        <div className="grid grid-cols-[1fr_auto] gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
           <Field label="Message" htmlFor="sl-src">
-            <Select id="sl-src" value={source} onChange={(e) => setSource(e.target.value)}>
+            <Select id="sl-src" value={source} onChange={(e) => { setTouched(true); setSource(e.target.value); }}>
               {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               <option value="AI">Write with AI</option>
             </Select>
@@ -130,9 +176,12 @@ export function SendLinkButton(props: Omit<SendLinkProps, "open" | "onClose">) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="lg" className="w-full" onClick={() => setOpen(true)} disabled={props.dnc || !props.products.length}>
-        <Send className="h-4 w-4" /> Send GroMo link
+      <Button size={props.size ?? "lg"} variant={props.variant ?? "primary"} className="w-full" onClick={() => setOpen(true)} disabled={props.dnc || !props.products.length}>
+        <Send className="h-4 w-4" aria-hidden /> {props.label ?? "Send GroMo link"}
       </Button>
+      {!props.dnc && !props.products.length && (
+        <p className="mt-1.5 text-xs text-fg-muted">No GroMo link is saved yet. Add your links under Cards &amp; Links.</p>
+      )}
       <SendLinkDialog {...props} open={open} onClose={() => setOpen(false)} />
     </>
   );

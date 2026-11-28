@@ -5,12 +5,15 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "postinstall": "prisma generate",
+    "vercel-build": "prisma generate && prisma db push && next build",
     "start": "next start",
     "lint": "tsc --noEmit",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
-    "setup": "prisma db push && tsx prisma/seed.ts",
-    "test": "vitest run"
+    "setup": "prisma db push && SEED_FORCE=1 tsx prisma/seed.ts",
+    "test": "vitest run",
+    "create-admin": "tsx scripts/create-admin.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

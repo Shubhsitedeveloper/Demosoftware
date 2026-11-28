@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BarChart3, Copy, GraduationCap, Lock, MessageCircleQuestion, ScrollText, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,9 +15,9 @@ import { askDataAction, coachAction, objectionAction, scriptAction } from "./act
 
 type Opt = { id: string; label: string };
 const TABS = [
-  { id: "objection", label: "Objection help", icon: MessageCircleQuestion },
-  { id: "script", label: "Call script", icon: ScrollText },
-  { id: "data", label: "Ask your data", icon: BarChart3 },
+  { id: "objection", label: "Objections", icon: MessageCircleQuestion },
+  { id: "script", label: "Script", icon: ScrollText },
+  { id: "data", label: "Ask data", icon: BarChart3 },
   { id: "coach", label: "Coaching", icon: GraduationCap },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
@@ -28,18 +28,18 @@ function copy(text: string) {
   navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Could not copy"));
 }
 
-function SourceTag({ ai }: { ai: boolean }) {
+function SourceTag({ ai, reason }: { ai: boolean; reason?: "off" | "error" }) {
   return ai ? (
     <Badge tone="info"><Sparkles className="h-3 w-3" aria-hidden /> AI</Badge>
   ) : (
-    <Badge tone="neutral">Built-in suggestion</Badge>
+    <Badge tone="neutral">{reason === "error" ? "Quick answer (AI unavailable)" : "Quick answer (AI key not set)"}</Badge>
   );
 }
 
 function Privacy() {
   return (
-    <p className="mt-4 flex items-center gap-1.5 text-xs text-fg-subtle">
-      <Lock className="h-3.5 w-3.5" aria-hidden /> Phone numbers, PAN and customer names are never sent to the AI.
+    <p className="mt-4 flex items-start gap-1.5 text-xs text-fg-muted">
+      <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden /> Phone numbers, PAN, Aadhaar, emails and customer names are removed before anything is sent to the AI.
     </p>
   );
 }
@@ -54,19 +54,22 @@ function Loading() {
   );
 }
 
-export function AiTabs({ initialTab, cards, agents, me }: { initialTab?: string; cards: Opt[]; agents: { id: string; name: string }[]; me: { id: string; name: string; role: string } }) {
+export function AiTabs({ initialTab, defaultLanguage, cards, agents, me }: { initialTab?: string; defaultLanguage?: string; cards: Opt[]; agents: { id: string; name: string }[]; me: { id: string; name: string; role: string } }) {
+  const lang = LANGS.includes(defaultLanguage ?? "") ? defaultLanguage! : "English";
   const [tab, setTab] = useState<TabId>(TABS.some((t) => t.id === initialTab) ? (initialTab as TabId) : "objection");
   return (
     <div>
-      <div role="tablist" aria-label="AI tools" className="-mx-4 mb-5 flex gap-1 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <div role="tablist" aria-label="AI tools" className="mb-5 grid grid-cols-2 gap-1.5 sm:flex">
         {TABS.map((t) => (
           <button
             key={t.id}
             role="tab"
+            id={`ai-tab-${t.id}`}
+            aria-controls="ai-panel"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
             className={cn(
-              "flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-4 text-sm font-medium transition-colors",
+              "flex h-11 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-sm sm:px-4 font-medium transition-colors md:h-10",
               tab === t.id ? "bg-primary text-on-primary" : "bg-surface text-fg-muted ring-1 ring-border hover:text-fg",
             )}
           >
@@ -74,9 +77,9 @@ export function AiTabs({ initialTab, cards, agents, me }: { initialTab?: string;
           </button>
         ))}
       </div>
-      <div role="tabpanel">
-        {tab === "objection" && <ObjectionTab cards={cards} />}
-        {tab === "script" && <ScriptTab cards={cards} />}
+      <div role="tabpanel" id="ai-panel" aria-labelledby={`ai-tab-${tab}`}>
+        {tab === "objection" && <ObjectionTab cards={cards} lang={lang} />}
+        {tab === "script" && <ScriptTab cards={cards} lang={lang} />}
         {tab === "data" && <DataTab role={me.role} />}
         {tab === "coach" && <CoachTab agents={agents} me={me} />}
       </div>
@@ -84,33 +87,47 @@ export function AiTabs({ initialTab, cards, agents, me }: { initialTab?: string;
   );
 }
 
-function Panel({ form, result }: { form: ReactNode; result: ReactNode }) {
+/** `busy` flips to true when a request starts: on phones the answer card is below the form, so bring it into view. */
+function Panel({ form, result, busy }: { form: ReactNode; result: ReactNode; busy: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!busy || !el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top > window.innerHeight * 0.6 || r.top < 0) {
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: calm ? "auto" : "smooth", block: "start" });
+    }
+  }, [busy]);
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <Card>
         <CardBody className="pt-5">{form}</CardBody>
       </Card>
-      <Card className="min-h-48">
-        <CardBody className="pt-5">{result}</CardBody>
-      </Card>
+      <div ref={ref} className="min-w-0 scroll-mt-20" aria-live="polite">
+        <Card className="h-full min-h-48">
+          <CardBody className="pt-5">{result}</CardBody>
+        </Card>
+      </div>
     </div>
   );
 }
 
-function ObjectionTab({ cards }: { cards: Opt[] }) {
+function ObjectionTab({ cards, lang }: { cards: Opt[]; lang: string }) {
   const [text, setText] = useState("");
   const [productId, setProductId] = useState("");
-  const [language, setLanguage] = useState("English");
-  const [res, setRes] = useState<{ reply: string; tips: string[]; ai: boolean } | null>(null);
+  const [language, setLanguage] = useState(lang);
+  const [res, setRes] = useState<{ reply: string; tips: string[]; ai: boolean; reason?: "off" | "error" } | null>(null);
   const [pending, start] = useTransition();
   const ask = (objection = text) =>
     start(async () => {
       const r = await objectionAction({ objection, productId: productId || null, language });
       if (!r.ok) return void toast.error(r.error);
-      setRes({ ...r.data.result, ai: r.data.ai });
+      setRes({ ...r.data.result, ai: r.data.ai, reason: r.data.reason });
     });
   return (
     <Panel
+      busy={pending}
       form={
         <form onSubmit={(e) => { e.preventDefault(); ask(); }} className="space-y-4">
           <Field label="What did the customer say?" htmlFor="obj">
@@ -118,12 +135,12 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
           </Field>
           <div className="flex flex-wrap gap-2">
             {CHIPS.map((c) => (
-              <button key={c} type="button" onClick={() => { setText(c); ask(c); }} className="cursor-pointer rounded-full bg-surface-2 px-3.5 py-2.5 text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
+              <button key={c} type="button" onClick={() => { setText(c); ask(c); }} className="min-h-11 cursor-pointer rounded-full bg-surface-2 px-4 py-2.5 text-[13px] font-medium text-fg-muted hover:bg-primary-soft hover:text-primary md:min-h-9">
                 {c}
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Card (optional)" htmlFor="obj-card">
               <Select id="obj-card" value={productId} onChange={(e) => setProductId(e.target.value)}>
                 <option value="">Any card</option>
@@ -145,9 +162,9 @@ function ObjectionTab({ cards }: { cards: Opt[] }) {
       result={
         pending ? <Loading /> : res ? (
           <div className="animate-in space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold">Say this</h3>
-              <SourceTag ai={res.ai} />
+              <SourceTag ai={res.ai} reason={res.reason} />
             </div>
             <blockquote className="rounded-xl border-l-4 border-primary bg-primary-soft/60 px-4 py-3 text-[15px] leading-relaxed">{res.reply}</blockquote>
             <Button variant="outline" size="sm" onClick={() => copy(res.reply)}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy reply</Button>
@@ -177,26 +194,27 @@ function Empty({ text }: { text: string }) {
 
 type Script = { opening: string; discovery: string[]; pitch: string; close: string; objections: { objection: string; reply: string }[] };
 
-function ScriptTab({ cards }: { cards: Opt[] }) {
-  const [res, setRes] = useState<(Script & { ai: boolean }) | null>(null);
+function ScriptTab({ cards, lang }: { cards: Opt[]; lang: string }) {
+  const [res, setRes] = useState<(Script & { ai: boolean; reason?: "off" | "error" }) | null>(null);
   const [pending, start] = useTransition();
   const submit = (fd: FormData) =>
     start(async () => {
       const o = Object.fromEntries([...fd.entries()].filter(([, v]) => v !== ""));
       const r = await scriptAction(o);
       if (!r.ok) return void toast.error(r.error);
-      setRes({ ...r.data.result, ai: r.data.ai });
+      setRes({ ...r.data.result, ai: r.data.ai, reason: r.data.reason });
     });
   const asText = (s: Script) =>
     [`OPENING: ${s.opening}`, `QUESTIONS:\n- ${s.discovery.join("\n- ")}`, `PITCH: ${s.pitch}`, `CLOSE: ${s.close}`, ...s.objections.map((o) => `"${o.objection}" → ${o.reply}`)].join("\n\n");
   return (
     <Panel
+      busy={pending}
       form={
         <form action={submit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Monthly income (₹)" htmlFor="s-inc"><Input id="s-inc" name="monthlyIncome" type="number" inputMode="numeric" min={0} placeholder="40000" /></Field>
             <Field label="CIBIL" htmlFor="s-cibil"><Input id="s-cibil" name="cibil" type="number" inputMode="numeric" min={300} max={900} placeholder="740" /></Field>
-            <Field label="City" htmlFor="s-city"><Input id="s-city" name="city" placeholder="Lucknow" maxLength={60} /></Field>
+            <Field label="City" htmlFor="s-city"><Input id="s-city" name="city" placeholder="Lucknow" maxLength={60} autoComplete="off" /></Field>
             <Field label="Age" htmlFor="s-age"><Input id="s-age" name="age" type="number" inputMode="numeric" min={18} max={80} placeholder="30" /></Field>
             <Field label="Employment" htmlFor="s-emp">
               <Select id="s-emp" name="employment" defaultValue="">
@@ -205,7 +223,7 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
               </Select>
             </Field>
             <Field label="Language" htmlFor="s-lang">
-              <Select id="s-lang" name="language" defaultValue="English">{LANGS.map((l) => <option key={l}>{l}</option>)}</Select>
+              <Select id="s-lang" name="language" defaultValue={lang}>{LANGS.map((l) => <option key={l}>{l}</option>)}</Select>
             </Field>
           </div>
           <Field label="Card" htmlFor="s-card">
@@ -221,10 +239,10 @@ function ScriptTab({ cards }: { cards: Opt[] }) {
       result={
         pending ? <Loading /> : res ? (
           <div className="animate-in space-y-4 text-sm">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">Call script</h3>
               <div className="flex items-center gap-2">
-                <SourceTag ai={res.ai} />
+                <SourceTag ai={res.ai} reason={res.reason} />
                 <Button variant="outline" size="sm" onClick={() => copy(asText(res))}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy script</Button>
               </div>
             </div>
@@ -286,6 +304,7 @@ function DataTab({ role }: { role: string }) {
     });
   return (
     <Panel
+      busy={pending}
       form={
         <form onSubmit={(e) => { e.preventDefault(); ask(); }} className="space-y-4">
           <Field label="Ask a question about your data" htmlFor="dq" hint="Covers the last 30 days, limited to data you are allowed to see">
@@ -293,7 +312,7 @@ function DataTab({ role }: { role: string }) {
           </Field>
           <div className="flex flex-wrap gap-2">
             {suggestions.map((s) => (
-              <button key={s} type="button" onClick={() => { setQ(s); ask(s); }} className="cursor-pointer rounded-full bg-surface-2 px-3.5 py-2.5 text-left text-xs font-medium text-fg-muted hover:bg-primary-soft hover:text-primary">
+              <button key={s} type="button" onClick={() => { setQ(s); ask(s); }} className="min-h-11 cursor-pointer rounded-full bg-surface-2 px-4 py-2.5 text-left text-[13px] font-medium text-fg-muted hover:bg-primary-soft hover:text-primary md:min-h-9">
                 {s}
               </button>
             ))}
@@ -305,17 +324,12 @@ function DataTab({ role }: { role: string }) {
       result={
         pending ? <Loading /> : res ? (
           <div className="animate-in space-y-4">
-            {res.answer ? (
-              <>
-                <div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Answer</h3><SourceTag ai /></div>
-                <p className="text-[15px] leading-relaxed whitespace-pre-line">{res.answer}</p>
-              </>
-            ) : (
-              <p className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">AI is not available right now. The key numbers for the last 30 days are below.</p>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{res.ai ? "Answer" : "Key numbers"}</h3><SourceTag ai={res.ai} reason={res.reason} /></div>
+            <p className="text-[15px] leading-relaxed whitespace-pre-line">{res.answer}</p>
+            {!res.ai && <p className="text-[13px] text-fg-muted">This is a summary of the numbers, not an answer to your exact question. The full table is below.</p>}
             <div className="-mx-5">
               <Table>
-                <thead><tr><th>Agent</th><th className="text-right!">Calls</th><th className="text-right!">Links</th><th className="text-right!">Approved</th><th className="text-right!">Earnings</th></tr></thead>
+                <thead><tr><th scope="col">Agent</th><th className="text-right!">Calls</th><th className="text-right!">Links</th><th className="text-right!">Approved</th><th className="text-right!">Earnings</th></tr></thead>
                 <tbody>
                   {res.stats.agents.map((a) => (
                     <tr key={a.id}><td className="font-medium">{a.agent}</td><td className="tnum text-right">{a.calls}</td><td className="tnum text-right">{a.linksSent}</td><td className="tnum text-right">{a.approved}</td><td className="tnum text-right">{formatINR(a.earning)}</td></tr>
@@ -333,7 +347,7 @@ function DataTab({ role }: { role: string }) {
   );
 }
 
-type CoachRes = { headline: string; strengths: string[]; improve: { issue: string; action: string }[]; ai: boolean; me: Record<string, number>; avg: Record<string, number> };
+type CoachRes = { headline: string; strengths: string[]; improve: { issue: string; action: string }[]; ai: boolean; reason?: "off" | "error"; me: Record<string, number>; avg: Record<string, number> };
 
 function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: { id: string; name: string; role: string } }) {
   const [agentId, setAgentId] = useState(me.role === "ADMIN" ? (agents[0]?.id ?? me.id) : me.id);
@@ -343,11 +357,12 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
     start(async () => {
       const r = await coachAction({ agentId });
       if (!r.ok) return void toast.error(r.error);
-      setRes({ ...r.data.result, ai: r.data.ai, me: r.data.me, avg: r.data.avg });
+      setRes({ ...r.data.result, ai: r.data.ai, reason: r.data.reason, me: r.data.me, avg: r.data.avg });
     });
   const rows: [string, string][] = [["calls", "Calls"], ["connected", "Connected"], ["linksSent", "Links sent"], ["approved", "Approved"], ["earning", "Earnings"]];
   return (
     <Panel
+      busy={pending}
       form={
         <div className="space-y-4">
           {me.role !== "AGENT" ? (
@@ -363,7 +378,7 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
           {res && (
             <div className="-mx-5">
               <Table>
-                <thead><tr><th>Last 30 days</th><th className="text-right!">{me.role === "AGENT" ? "You" : "Agent"}</th><th className="text-right!">Team avg</th></tr></thead>
+                <thead><tr><th scope="col">Last 30 days</th><th className="text-right!">{me.role === "AGENT" ? "You" : "Agent"}</th><th className="text-right!">Team avg</th></tr></thead>
                 <tbody>
                   {rows.map(([k, l]) => (
                     <tr key={k}><td>{l}</td><td className="tnum text-right font-medium">{k === "earning" ? formatINR(res.me[k]) : res.me[k]}</td><td className="tnum text-right text-fg-muted">{k === "earning" ? formatINR(res.avg[k]) : res.avg[k]}</td></tr>
@@ -378,9 +393,9 @@ function CoachTab({ agents, me }: { agents: { id: string; name: string }[]; me: 
       result={
         pending ? <Loading /> : res ? (
           <div className="animate-in space-y-4 text-sm">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <h3 className="text-base font-semibold">{res.headline}</h3>
-              <SourceTag ai={res.ai} />
+              <SourceTag ai={res.ai} reason={res.reason} />
             </div>
             {res.strengths.length > 0 && (
               <div>

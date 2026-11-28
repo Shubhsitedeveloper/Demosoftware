@@ -7,37 +7,27 @@ import { toast } from "sonner";
 import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, RotateCcw, Upload } from "lucide-react";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Field, Select } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 import { Progress, Table } from "@/components/ui/misc";
 import { cn } from "@/components/ui/cn";
-import { formatNum } from "@/lib/format";
+import { formatNum, plural } from "@/lib/format";
+import { mapLeadHeaders, type LeadFieldKey } from "@/lib/csv-map";
 import { importChunk, type ImportRow } from "./actions";
 
 const FIELDS = [
-  { key: "name", label: "Name", required: false, match: /^(full\s*)?name|naam|customer/i },
-  { key: "phone", label: "Mobile *", required: true, match: /phone|mobile|number|contact|whatsapp|mob/i },
-  { key: "city", label: "City", required: false, match: /city|location|shahar|district/i },
-  { key: "income", label: "Monthly income", required: false, match: /income|salary|ctc|kamai/i },
-  { key: "cibil", label: "CIBIL", required: false, match: /cibil|credit\s*score|score/i },
-  { key: "employment", label: "Employment", required: false, match: /employ|job|occupation|profession|work/i },
-  { key: "age", label: "Age", required: false, match: /^age|umar|dob/i },
-  { key: "source", label: "Source", required: false, match: /source|campaign|channel/i },
-] as const;
-type FieldKey = (typeof FIELDS)[number]["key"];
+  { key: "name", label: "Name", required: false },
+  { key: "phone", label: "Mobile *", required: true },
+  { key: "city", label: "City", required: false },
+  { key: "income", label: "Monthly income", required: false },
+  { key: "cibil", label: "CIBIL", required: false },
+  { key: "employment", label: "Employment", required: false },
+  { key: "age", label: "Age", required: false },
+  { key: "source", label: "Source", required: false },
+] as const satisfies readonly { key: LeadFieldKey; label: string; required: boolean }[];
+type FieldKey = LeadFieldKey;
 
 const MAX_ROWS = 5000;
 const CHUNK = 250;
-
-function autoMap(headers: string[]): Record<FieldKey, string> {
-  const used = new Set<string>();
-  const map = {} as Record<FieldKey, string>;
-  for (const f of FIELDS) {
-    const h = headers.find((h) => !used.has(h) && f.match.test(h.trim()));
-    map[f.key] = h ?? "";
-    if (h) used.add(h);
-  }
-  return map;
-}
 
 function downloadSample() {
   const csv = "Name,Mobile,City,Monthly Income,CIBIL,Employment,Age,Source\nRahul Sharma,9876543210,Delhi,45000,760,Salaried,29,Facebook\nPriya Verma,+91 98123 45678,Lucknow,32000,720,Salaried,26,Website\nAmit Gupta,08765432109,Jaipur,60000,,Business,38,Referral\n";
@@ -49,7 +39,7 @@ function downloadSample() {
   URL.revokeObjectURL(url);
 }
 
-type Summary = { created: number; duplicates: number[]; invalid: number[]; failed: string | null };
+type Summary = { created: number; duplicates: number[]; invalid: number[]; doNotCall: number[]; failed: string | null; consent: boolean };
 
 export function Importer({ agents, canAssign }: { agents: { id: string; name: string }[]; canAssign: boolean }) {
   const [file, setFile] = useState<string | null>(null);
@@ -57,6 +47,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
   const [data, setData] = useState<Record<string, string>[]>([]);
   const [map, setMap] = useState<Record<FieldKey, string>>({} as Record<FieldKey, string>);
   const [consent, setConsent] = useState(false);
+  const [consentSource, setConsentSource] = useState("");
   const [mode, setMode] = useState<"auto" | "agent" | "none">("auto");
   const [agentId, setAgentId] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
@@ -65,7 +56,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
   const inputRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
-    setFile(null); setHeaders([]); setData([]); setSummary(null); setProgress(null); setConsent(false);
+    setFile(null); setHeaders([]); setData([]); setSummary(null); setProgress(null); setConsent(false); setConsentSource("");
     if (inputRef.current) inputRef.current.value = "";
   };
 
@@ -83,7 +74,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
         setFile(f.name);
         setHeaders(hs);
         setData(res.data.slice(0, MAX_ROWS));
-        setMap(autoMap(hs));
+        setMap(mapLeadHeaders(hs));
         setSummary(null);
       },
       error: () => toast.error("Could not read the file"),
@@ -101,23 +92,24 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
 
   const start = async () => {
     if (!map.phone) return toast.error("Select the mobile number column");
-    if (!consent) return toast.error("Confirm customer consent");
+    if (consent && consentSource.trim().length < 3) return toast.error("Say how consent was collected");
     if (mode === "agent" && canAssign && !agentId) return toast.error("Select an agent");
     const rows = data.map(mapped);
-    const total: Summary = { created: 0, duplicates: [], invalid: [], failed: null };
+    const total: Summary = { created: 0, duplicates: [], invalid: [], doNotCall: [], failed: null, consent };
     setProgress(0);
     for (let i = 0; i < rows.length; i += CHUNK) {
-      const res = await importChunk({ rows: rows.slice(i, i + CHUNK), mode: canAssign ? mode : "agent", agentId, consent: true });
+      const res = await importChunk({ rows: rows.slice(i, i + CHUNK), mode: canAssign ? mode : "agent", agentId, consent, consentSource: consentSource.trim() });
       if (!res.ok) { total.failed = res.error; break; }
       total.created += res.data.created;
       total.duplicates.push(...res.data.duplicates);
       total.invalid.push(...res.data.invalid);
+      total.doNotCall.push(...res.data.doNotCall);
       setProgress(Math.min(rows.length, i + CHUNK));
     }
     setProgress(null);
     setSummary(total);
     if (total.failed) toast.error(total.failed);
-    else toast.success(`${formatNum(total.created)} leads imported`);
+    else toast.success(`${plural(total.created, "lead")} imported`);
   };
 
   // ---------- Summary ----------
@@ -131,12 +123,22 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
             <p className="text-sm text-fg-muted">{file}</p>
           </div>
         </div>
-        <div className="mt-5 grid grid-cols-3 gap-3">
+        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl bg-success-soft p-3"><p className="tnum text-2xl font-semibold text-success">{formatNum(summary.created)}</p><p className="text-xs text-fg-muted">New leads</p></div>
           <div className="rounded-xl bg-warning-soft p-3"><p className="tnum text-2xl font-semibold text-warning">{formatNum(summary.duplicates.length)}</p><p className="text-xs text-fg-muted">Duplicates skipped</p></div>
           <div className="rounded-xl bg-danger-soft p-3"><p className="tnum text-2xl font-semibold text-danger">{formatNum(summary.invalid.length)}</p><p className="text-xs text-fg-muted">Invalid numbers</p></div>
+          <div className="rounded-xl bg-surface-2 p-3"><p className="tnum text-2xl font-semibold text-fg">{formatNum(summary.doNotCall.length)}</p><p className="text-xs text-fg-muted">On Do-Not-Call list</p></div>
         </div>
         {summary.failed && <p className="mt-4 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" role="alert">Import stopped early: {summary.failed}</p>}
+        {!summary.consent && summary.created > 0 && (
+          <p className="mt-4 flex items-start gap-2 rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning" role="status">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            These leads were imported without consent. They cannot be called or messaged until consent is recorded on each lead.
+          </p>
+        )}
+        {summary.doNotCall.length > 0 && (
+          <p className="mt-4 text-sm text-fg-muted"><span className="font-medium text-fg">Skipped, on the Do-Not-Call list:</span> <span className="tnum">rows {summary.doNotCall.slice(0, 50).join(", ")}{summary.doNotCall.length > 50 ? ` … +${summary.doNotCall.length - 50}` : ""}</span></p>
+        )}
         {summary.duplicates.length > 0 && (
           <p className="mt-4 text-sm text-fg-muted"><span className="font-medium text-fg">Duplicate rows:</span> <span className="tnum">{summary.duplicates.slice(0, 50).join(", ")}{summary.duplicates.length > 50 ? ` … +${summary.duplicates.length - 50}` : ""}</span></p>
         )}
@@ -214,7 +216,7 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
       <Card className="overflow-hidden">
         <div className="px-5 pt-5 pb-2"><h2 className="text-[15px] font-semibold">Preview (first 5 rows)</h2></div>
         <Table>
-          <thead><tr><th>#</th>{FIELDS.map((f) => <th key={f.key}>{f.label.replace(" *", "")}</th>)}</tr></thead>
+          <thead><tr><th scope="col">#</th>{FIELDS.map((f) => <th key={f.key} scope="col">{f.label.replace(" *", "")}</th>)}</tr></thead>
           <tbody>
             {preview.map((r) => (
               <tr key={r.row}>
@@ -251,13 +253,25 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
             )}
           </fieldset>
         )}
-        <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-surface-2 p-3">
-          <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]" disabled={busy} />
-          <span className="text-sm">
-            <span className="font-medium">I confirm that all these customers have consented to calls and WhatsApp messages.</span>
-            <span className="mt-0.5 block text-xs text-fg-muted">DPDP Act 2023. Do not import numbers without consent.</span>
-          </span>
-        </label>
+        <div className="rounded-xl bg-surface-2 p-3">
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--primary)]" disabled={busy} />
+            <span className="text-sm">
+              <span className="font-medium">These contacts gave consent to be called and messaged about credit cards.</span>
+              <span className="mt-0.5 block text-xs text-fg-muted">Required by the DPDP Act 2023. Tick this only if it is true for every row in the file.</span>
+            </span>
+          </label>
+          {consent ? (
+            <Field label="How was consent collected?" htmlFor="consent-source" hint="Saved on every lead as proof. Example: Facebook lead form, June 2026 campaign." className="mt-3">
+              <Input id="consent-source" value={consentSource} onChange={(e) => setConsentSource(e.target.value)} maxLength={120} placeholder="Facebook lead form, website enquiry, referral…" disabled={busy} aria-required />
+            </Field>
+          ) : (
+            <p className="mt-3 flex items-start gap-2 text-[13px] text-warning">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              Without consent the leads are still imported, but calling and WhatsApp stay locked until consent is recorded on each lead.
+            </p>
+          )}
+        </div>
         {!map.phone && (
           <p className="flex items-center gap-2 text-sm text-warning"><AlertTriangle className="h-4 w-4" aria-hidden /> The mobile number column is required</p>
         )}
@@ -268,8 +282,8 @@ export function Importer({ agents, canAssign }: { agents: { id: string; name: st
           </div>
         )}
         <div className="flex justify-end">
-          <Button size="lg" onClick={start} loading={busy} disabled={!map.phone || !consent}>
-            Import {formatNum(data.length)} leads
+          <Button size="lg" onClick={start} loading={busy} disabled={!map.phone || (consent && consentSource.trim().length < 3)}>
+            Import {plural(data.length, "lead")}{consent ? "" : " without consent"}
           </Button>
         </div>
       </Card>

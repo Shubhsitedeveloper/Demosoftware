@@ -1,0 +1,83 @@
+import type { SaleStatus } from "./constants";
+
+/**
+ * Pure parsers for GroMo report cells. Deliberately strict: money depends on
+ * them, so anything we do not recognise returns null and is shown to the admin
+ * instead of being guessed.
+ */
+
+const norm = (raw: string) => raw.toLowerCase().replace(/[_\-/]+/g, " ").replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+
+// Order matters: negatives are checked before positives ("unsuccessful", "kyc incomplete", "not approved").
+const REJECTED = /\b(reject(ed|ion)?|declin(e|ed)|fail(ed|ure)?|cancel(l?ed)?|ineligible|not eligible|not approved|disapproved|unsuccessful|denied|dropped|expired|closed lost)\b/;
+const PENDING = /\b(incomplete|pending|in progress|inprogress|processing|under review|in review|awaiting|initiated|applied|submitted|kyc|verification|verifying|login done|logged in|on hold|hold)\b/;
+const APPROVED = /\b(approved|approval done|success|successful|disbursed|issued|card issued|completed|dispatched|activated|card sent|payout done|paid|converted)\b/;
+const NEGATOR = /\b(not|non|no|never|pre|without|yet|un|to be|awaited)\b/;
+const LINK = /\b(link sent|link shared|clicked|opened|lead created|new lead)\b/;
+
+export function parseGromoStatus(raw: string | null | undefined): SaleStatus | null {
+  const s = norm(String(raw ?? ""));
+  if (!s) return null;
+  if (REJECTED.test(s)) return "REJECTED";
+  // "Not successful", "Card not issued", "Pre approved", "Yet to apply": a negated or
+  // conditional status is never guessed. The admin decides what it means.
+  if (NEGATOR.test(s)) return null;
+  if (PENDING.test(s)) return "APPLIED";
+  if (APPROVED.test(s)) return "APPROVED";
+  if (LINK.test(s)) return "LINK_SENT";
+  return null;
+}
+
+/**
+ * "Rs. 2,500.00" → 2500, "₹1,250" → 1250, "2500/-" → 2500, "" → null.
+ * The whole cell must be one amount: "INR 2 500", "2.500" or a date in the wrong
+ * column return null instead of a guess.
+ */
+export function parseAmount(raw: string | null | undefined): number | null {
+  const text = String(raw ?? "").trim();
+  const m = text.match(/^(?:rs\.?|inr|₹)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)(\.\d{1,2})?\s*(?:\/-|rs\.?|inr|₹)?$/i);
+  if (!m) return null; // includes negatives and brackets: a recovery is not a payout
+  const n = Math.round(Number(m[1].replace(/,/g, "") + (m[2] ?? "")));
+  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : null;
+}
+
+/** One spelling for GroMo references everywhere: trimmed, upper case, no spaces. */
+export function normRef(raw: string | null | undefined): string {
+  return String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "");
+}
+
+/**
+ * Report dates are calendar days in India. Returns noon IST of that day, or null
+ * when the cell cannot be read with certainty (never "today" as a silent fallback).
+ */
+export function parseReportDate(raw: string | null | undefined, now = new Date()): Date | null {
+  const text = String(raw ?? "").trim();
+  if (!text) return null;
+  let y: number, mo: number, d: number;
+  const iso = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:\D|$)/);
+  const dmy = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})(?:\D|$)/);
+  const mon = text.match(/^(\d{1,2})[-\s]([a-z]{3})[a-z]*[-\s,]+(\d{2}|\d{4})(?:\D|$)/i);
+  if (iso) [y, mo, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (dmy) {
+    [d, mo, y] = [Number(dmy[1]), Number(dmy[2]), Number(dmy[3])];
+    if (mo > 12 && d <= 12) [d, mo] = [mo, d]; // month/day/year export
+  } else if (mon) {
+    const idx = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(mon[2].toLowerCase());
+    if (idx < 0) return null;
+    [d, mo, y] = [Number(mon[1]), idx + 1, Number(mon[3])];
+  } else return null;
+  if (y < 100) y += 2000;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 2015) return null;
+  const out = new Date(Date.UTC(y, mo - 1, d, 6, 30)); // 12:00 IST
+  if (out.getUTCDate() !== d) return null; // 31 Feb etc.
+  return out.getTime() > now.getTime() + 86400000 ? null : out;
+}
+
+const RANK: Record<SaleStatus, number> = { LINK_SENT: 0, APPLIED: 1, REJECTED: 2, APPROVED: 2 };
+export const isDecided = (s: string) => s === "APPROVED" || s === "REJECTED";
+/** True when moving from → to would undo progress (e.g. Approved → Applied). */
+export function isDowngrade(from: SaleStatus, to: SaleStatus): boolean {
+  if (from === to) return false;
+  if (isDecided(from)) return true; // any change away from a decision is a reversal
+  return RANK[to] < RANK[from];
+}

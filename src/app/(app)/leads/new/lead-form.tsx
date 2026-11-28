@@ -13,7 +13,7 @@ import { createLeadAction, type NewLeadForm } from "./actions";
 
 const empty: NewLeadForm = {
   name: "", phone: "", city: "", monthlyIncome: "", employment: "", cibil: "", age: "", existingCards: "",
-  source: "Manual", consent: false as unknown as true, assignedToId: "",
+  source: "Manual", consent: false as unknown as true, consentSource: "", assignedToId: "",
 };
 
 export function LeadForm({ agents, canAssign }: { agents: { id: string; name: string }[]; canAssign: boolean }) {
@@ -91,6 +91,17 @@ export function LeadForm({ agents, canAssign }: { agents: { id: string; name: st
             <span className="mt-1 flex items-center gap-1.5 text-xs text-fg-muted"><ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden /> Required under the DPDP Act 2023. The number is stored encrypted.</span>
           </span>
         </label>
+        <Field label="How did the customer give consent? *" htmlFor="consent-source" hint="Saved on the lead as proof." className="mt-4">
+          <Select id="consent-source" value={f.consentSource} onChange={set("consentSource")} required>
+            <option value="">Select…</option>
+            <option value="Verbal, on a call">Verbal, on a call</option>
+            <option value="Walk-in / in person">Walk-in / in person</option>
+            <option value="Referral asked us to call">Referral asked us to call</option>
+            <option value="Website or online form">Website or online form</option>
+            <option value="Facebook / Instagram lead form">Facebook / Instagram lead form</option>
+            <option value="WhatsApp enquiry from customer">WhatsApp enquiry from customer</option>
+          </Select>
+        </Field>
       </Card>
 
       {error && (

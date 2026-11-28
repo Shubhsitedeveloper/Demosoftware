@@ -4,15 +4,15 @@ import { BadgeIndianRupee, FileUp, Send, FileCheck2, CheckCircle2, Percent } fro
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { saleScope, visibleUserIds } from "@/lib/access";
-import { SALE_STATUSES, SALE_STATUS_LABEL, SALE_STATUS_TONE, type SaleStatus } from "@/lib/constants";
-import { formatDate, formatINR, formatNum, monthKey, monthRange } from "@/lib/format";
+import { SALE_STATUSES, type SaleStatus } from "@/lib/constants";
+import { formatINR, formatNum, monthKey, monthLabel, monthRange, plural } from "@/lib/format";
+import { shareFor } from "@/lib/sales-core";
 import { funnelStats, recentMonths, validMonth } from "@/lib/earnings";
-import { PageHeader, Stat, EmptyState, Table, Avatar } from "@/components/ui/misc";
+import { PageHeader, Stat, EmptyState } from "@/components/ui/misc";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
 import { SalesFilters } from "./filters";
-import { SaleStatusControl } from "./sale-status";
+import { SalesList, type SaleRowView } from "./sales-list";
 
 export const metadata = { title: "Sales" };
 
@@ -25,8 +25,7 @@ export default async function SalesPage({
 }) {
   const user = await requireUser();
   const sp = await searchParams;
-  const scope = await saleScope(user);
-  const ids = await visibleUserIds(user);
+  const [scope, ids] = await Promise.all([saleScope(user), visibleUserIds(user)]);
   const manager = user.role !== "AGENT";
   const months = recentMonths(6);
 
@@ -37,13 +36,17 @@ export default async function SalesPage({
   if (sp.month) {
     const m = validMonth(sp.month, monthKey());
     const { start, end } = monthRange(m);
-    where.push({ sentAt: { gte: start, lt: end } });
+    // One date rule across the app: links by the date they were sent, decisions by the decision date.
+    const byDecision = sp.status === "APPROVED" || sp.status === "REJECTED";
+    where.push(byDecision ? { decidedAt: { gte: start, lt: end } } : { sentAt: { gte: start, lt: end } });
   }
   const q = sp.q?.trim().slice(0, 80);
-  if (q) where.push({ OR: [{ reference: { contains: q } }, { lead: { name: { contains: q } } }] });
+  if (q) where.push({ OR: [{ reference: { contains: q, mode: "insensitive" } }, { lead: { name: { contains: q, mode: "insensitive" } } }] });
 
   const page = Math.max(1, Number(sp.page) || 1);
-  const { start: mStart, end: mEnd } = monthRange(monthKey());
+  const tileMonth = validMonth(sp.month, monthKey());
+  const tileLabel = tileMonth === monthKey() ? "this month" : monthLabel(tileMonth);
+  const { start: mStart, end: mEnd } = monthRange(tileMonth);
 
   const [sales, total, products, agents, stats] = await Promise.all([
     db.sale.findMany({
@@ -51,9 +54,9 @@ export default async function SalesPage({
       include: {
         lead: { select: { id: true, name: true, city: true } },
         product: { select: { name: true, bank: true, commission: true } },
-        user: { select: { name: true } },
+        user: { select: { name: true, role: true, payoutShare: true } },
       },
-      orderBy: { sentAt: "desc" },
+      orderBy: [{ sentAt: "desc" }, { id: "asc" }],
       take: PAGE_SIZE,
       skip: (page - 1) * PAGE_SIZE,
     }),
@@ -66,7 +69,25 @@ export default async function SalesPage({
   ]);
 
   const approvalRate = stats.approved + stats.rejected > 0 ? Math.round((stats.approved / (stats.approved + stats.rejected)) * 100) : 0;
-  const canEditEarning = manager;
+  const rows: SaleRowView[] = sales.map((s) => ({
+    id: s.id,
+    leadId: s.lead.id,
+    leadName: s.lead.name,
+    city: s.lead.city,
+    card: s.product.name,
+    bank: s.product.bank,
+    agent: s.user.name,
+    own: s.userId === user.id,
+    sharePercent: shareFor(s.user),
+    status: s.status as SaleStatus,
+    earning: s.earning,
+    agentPayout: s.agentPayout,
+    commission: s.product.commission,
+    reference: s.reference,
+    source: s.source,
+    sentAt: s.sentAt.toISOString(),
+    decidedAt: s.decidedAt ? s.decidedAt.toISOString() : null,
+  }));
   const pages = Math.ceil(total / PAGE_SIZE);
   const qs = (p: number) => {
     const u = new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]);
@@ -89,15 +110,15 @@ export default async function SalesPage({
       />
 
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Links sent" value={formatNum(stats.linksSent)} sub="this month" icon={Send} tone="warning" />
-        <Stat label="Applied" value={formatNum(stats.applied)} sub="this month" icon={FileCheck2} tone="info" />
-        <Stat label="Approved" value={formatNum(stats.approved)} sub="this month" icon={CheckCircle2} tone="success" />
+        <Stat label="Links sent" value={formatNum(stats.linksSent)} sub={`sent in ${tileLabel}`} icon={Send} tone="warning" />
+        <Stat label="Applied" value={formatNum(stats.applied)} sub={`applied in ${tileLabel}`} icon={FileCheck2} tone="info" />
+        <Stat label="Approved" value={formatNum(stats.approved)} sub={`decided in ${tileLabel}`} icon={CheckCircle2} tone="success" />
         <Stat label="Approval rate" value={`${approvalRate}%`} sub="of decided sales" icon={Percent} tone="info" />
         <div className="col-span-2 lg:col-span-1">
           <Stat
             label={manager ? "GroMo earnings" : "Your earnings"}
             value={formatINR(manager ? stats.earning : stats.agentPayout)}
-            sub="this month"
+            sub={`approved in ${tileLabel}`}
             icon={BadgeIndianRupee}
             tone="primary"
           />
@@ -112,6 +133,9 @@ export default async function SalesPage({
         />
       </div>
 
+      <p className="mb-2 text-xs text-fg-muted">
+        The month filter uses the date the link was sent. With status Approved or Rejected it uses the decision date, the same as Earnings.
+      </p>
       <Card>
         {sales.length === 0 ? (
           <EmptyState
@@ -121,80 +145,13 @@ export default async function SalesPage({
             action={<Link href="/leads" className={buttonClass("outline", "sm")}>View leads</Link>}
           />
         ) : (
-          <>
-            <div className="hidden md:block">
-              <Table>
-                <thead>
-                  <tr>
-                    <th>Customer</th>
-                    <th>Card</th>
-                    {manager && <th>Agent</th>}
-                    <th>Sent</th>
-                    <th>Status</th>
-                    <th className="text-right">Earnings</th>
-                    <th>Update</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sales.map((s) => (
-                    <tr key={s.id}>
-                      <td>
-                        <Link href={`/leads/${s.lead.id}`} className="font-medium text-fg hover:text-primary">{s.lead.name}</Link>
-                        <p className="text-xs text-fg-subtle">
-                          {s.lead.city ?? "—"}
-                          {s.reference && <> · <span className="font-mono">{s.reference}</span></>}
-                          {s.source === "REPORT" && <> · GroMo report</>}
-                        </p>
-                      </td>
-                      <td>
-                        <p className="text-fg">{s.product.name}</p>
-                        <p className="text-xs text-fg-subtle">{s.product.bank}</p>
-                      </td>
-                      {manager && (
-                        <td>
-                          <span className="flex items-center gap-2"><Avatar name={s.user.name} className="h-6 w-6 text-[10px]" /> {s.user.name}</span>
-                        </td>
-                      )}
-                      <td className="tnum whitespace-nowrap text-fg-muted">{formatDate(s.sentAt)}</td>
-                      <td><Badge tone={SALE_STATUS_TONE[s.status as SaleStatus]} dot>{SALE_STATUS_LABEL[s.status as SaleStatus]}</Badge></td>
-                      <td className="tnum text-right font-medium">
-                        {s.status === "APPROVED" ? formatINR(manager ? s.earning : s.agentPayout) : <span className="text-fg-subtle">—</span>}
-                      </td>
-                      <td>
-                        <SaleStatusControl saleId={s.id} status={s.status as SaleStatus} earning={s.earning} commission={s.product.commission} canEditEarning={canEditEarning} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </div>
-            <ul className="divide-y divide-border md:hidden">
-              {sales.map((s) => (
-                <li key={s.id} className="space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <Link href={`/leads/${s.lead.id}`} className="font-medium text-fg">{s.lead.name}</Link>
-                      <p className="truncate text-xs text-fg-subtle">
-                        {s.product.bank} {s.product.name} · {formatDate(s.sentAt)}
-                        {manager && <> · {s.user.name}</>}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <Badge tone={SALE_STATUS_TONE[s.status as SaleStatus]} dot>{SALE_STATUS_LABEL[s.status as SaleStatus]}</Badge>
-                      {s.status === "APPROVED" && <p className="tnum mt-1 text-sm font-semibold text-success">{formatINR(manager ? s.earning : s.agentPayout)}</p>}
-                    </div>
-                  </div>
-                  <SaleStatusControl saleId={s.id} status={s.status as SaleStatus} earning={s.earning} commission={s.product.commission} canEditEarning={canEditEarning} />
-                </li>
-              ))}
-            </ul>
-          </>
+          <SalesList rows={rows} viewer={{ role: user.role }} />
         )}
       </Card>
 
       {pages > 1 && (
         <nav className="mt-4 flex items-center justify-between text-sm text-fg-muted" aria-label="Pagination">
-          <span className="tnum">{formatNum(total)} sales · page {page}/{pages}</span>
+          <span className="tnum">{plural(total, "sale")} · page {page} of {pages}</span>
           <div className="flex gap-2">
             {page > 1 && <Link href={qs(page - 1)} className={buttonClass("outline", "sm")}>Previous</Link>}
             {page < pages && <Link href={qs(page + 1)} className={buttonClass("outline", "sm")}>Next</Link>}

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Trophy, Crown, Medal, PhoneCall, Send, CheckCircle2, Lock } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { formatINR, formatNum, monthKey, monthLabel, monthRange } from "@/lib/format";
+import { visibleUserIds } from "@/lib/access";
+import { formatINR, formatNum, monthKey, monthLabel, monthRange, plural } from "@/lib/format";
 import { getLeaderboard, recentMonths, validMonth, type LeaderRow } from "@/lib/earnings";
 import { PageHeader, EmptyState, Avatar, Progress } from "@/components/ui/misc";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -35,9 +36,15 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
   const months = recentMonths(6);
   const month = validMonth(sp.month, months[0]);
   const metric: Metric = sp.metric && sp.metric in METRICS ? (sp.metric as Metric) : "earning";
-  const rows = (await getLeaderboard(month, null)).sort((a, b) => METRICS[metric].key(b) - METRICS[metric].key(a) || b.approved - a.approved);
-  const showMoney = (r: LeaderRow) => user.role !== "AGENT" || r.userId === user.id;
+  // Everyone sees the whole ranking (calls, links, approvals). Rupee amounts are shown only for
+  // people whose data you are allowed to see: yourself, your own team, or everyone for the admin.
+  const [all, visible] = await Promise.all([getLeaderboard(month, null), visibleUserIds(user)]);
+  const showMoney = (r: LeaderRow) => visible === null || visible.includes(r.userId);
   const money = (r: LeaderRow) => (user.role === "AGENT" ? r.agentPayout : r.earning);
+  // Rank order is shared by everyone; only the rupee amounts are private.
+  const rows = [...all].sort((a, b) => METRICS[metric].key(b) - METRICS[metric].key(a) || b.approved - a.approved || b.calls - a.calls || a.name.localeCompare(b.name));
+  const hasActivity = rows.some((r) => r.calls > 0 || r.linksSent > 0 || r.approved > 0);
+  const hiddenMoney = rows.some((r) => !showMoney(r));
   const days = workingDaysElapsed(month);
   const myRank = rows.findIndex((r) => r.userId === user.id) + 1;
   const podium = rows.slice(0, 3);
@@ -45,8 +52,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
 
   const metricValue = (r: LeaderRow) =>
     metric === "earning" ? (showMoney(r) ? formatINR(money(r)) : <span className="inline-flex items-center gap-1 text-fg-subtle"><Lock className="h-3 w-3" /> Private</span>)
-    : metric === "approvals" ? `${formatNum(r.approved)} approvals`
-    : `${formatNum(r.calls)} calls`;
+    : metric === "approvals" ? plural(r.approved, "approval")
+    : plural(r.calls, "call");
 
   return (
     <div className="animate-in">
@@ -56,15 +63,14 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
         actions={<MonthSelect months={months} value={month} />}
       />
 
-      <div className="mb-5 inline-flex rounded-xl border border-border bg-surface p-1 shadow-card" role="tablist" aria-label="Metric">
+      <div className="mb-5 inline-flex rounded-xl border border-border bg-surface p-1 shadow-card" role="group" aria-label="Rank by">
         {(Object.keys(METRICS) as Metric[]).map((m) => (
           <Link
             key={m}
             href={href(m)}
-            role="tab"
-            aria-selected={metric === m}
+            aria-current={metric === m ? "true" : undefined}
             scroll={false}
-            className={cn("min-h-10 cursor-pointer rounded-lg px-4 py-1.5 text-sm transition-colors", metric === m ? "bg-primary text-on-primary font-medium" : "text-fg-muted hover:text-fg")}
+            className={cn("inline-flex min-h-11 cursor-pointer items-center rounded-lg px-4 py-1.5 text-sm transition-colors md:min-h-10", metric === m ? "bg-primary text-on-primary font-medium" : "text-fg-muted hover:text-fg")}
           >
             {METRICS[m].label}
           </Link>
@@ -72,10 +78,12 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
       </div>
 
       {rows.length === 0 ? (
-        <Card><EmptyState icon={Trophy} title="No data yet" description="The leaderboard fills in as soon as calls and sales start." /></Card>
+        <Card><EmptyState icon={Trophy} title="No team members yet" description="Add agents on the Team page and they will appear here." /></Card>
+      ) : !hasActivity ? (
+        <Card><EmptyState icon={Trophy} title={`No calls or sales in ${monthLabel(month)} yet`} description="The leaderboard fills in as soon as the first call is logged or the first link is sent." /></Card>
       ) : (
         <>
-          <div className="mb-5 grid gap-3 sm:grid-cols-3">
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {podium.map((r, i) => {
               const Icon = i === 0 ? Crown : Medal;
               const tone = ["from-[#f7c948]/25 text-[#a86b00] dark:text-[#f7c948]", "from-[#a7b1c2]/30 text-[#5b6577] dark:text-[#c5ccd8]", "from-[#d08b52]/25 text-[#9a531d] dark:text-[#e3a978]"][i];
@@ -109,18 +117,18 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                       <Avatar name={r.name} />
                       <div className="min-w-0">
                         <p className="truncate font-medium">{r.name}{r.userId === user.id && <span className="ml-1.5 text-xs text-primary">(you)</span>}</p>
-                        <p className="text-xs text-fg-subtle">{r.role === "TEAM_LEADER" ? "Team Leader" : "Agent"}</p>
+                        <p className="text-xs text-fg-muted">{r.role === "TEAM_LEADER" ? "Team Leader" : "Agent"}{!r.active && " · no longer active"}</p>
                       </div>
                     </div>
                     <div className="tnum col-span-2 grid grid-cols-4 gap-2 pl-11 text-sm md:contents md:pl-0">
                       <Metric icon={PhoneCall} label="Calls" value={formatNum(r.calls)} />
                       <Metric icon={Send} label="Links" value={formatNum(r.linksSent)} />
                       <Metric icon={CheckCircle2} label="Approved" value={formatNum(r.approved)} />
-                      <div className="md:hidden"><p className="text-[11px] text-fg-subtle">Earnings</p><p className="font-medium">{showMoney(r) ? formatINR(money(r)) : "—"}</p></div>
+                      <div className="md:hidden"><p className="text-[11px] text-fg-muted">Earnings</p><p className="font-medium">{showMoney(r) ? formatINR(money(r)) : <span className="text-fg-muted">Private</span>}</p></div>
                     </div>
                     <div className="col-span-2 space-y-2 pl-11 md:col-span-1 md:pl-0">
                       <div className="hidden items-baseline justify-between md:flex">
-                        <span className="text-[11px] text-fg-subtle">Earnings</span>
+                        <span className="text-[11px] text-fg-muted">{user.role === "AGENT" ? "Your share" : "GroMo earnings"}</span>
                         <span className="tnum text-sm font-semibold">{showMoney(r) ? formatINR(money(r)) : <Lock className="h-3 w-3 text-fg-subtle" aria-label="Private" />}</span>
                       </div>
                       {r.target ? (
@@ -129,7 +137,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
                           <TargetBar label="Calls" value={r.calls} max={callTarget} />
                         </>
                       ) : (
-                        <p className="text-xs text-fg-subtle">No target set</p>
+                        <p className="text-xs text-fg-muted">No target set</p>
                       )}
                     </div>
                   </li>
@@ -137,8 +145,8 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
               })}
             </ol>
           </Card>
-          {user.role === "AGENT" && <p className="mt-3 text-xs text-fg-subtle">Privacy: only admins and team leaders can see other agents' earnings.</p>}
-          {month === monthKey() && <p className="mt-1 text-xs text-fg-subtle">Calls target = daily target × {days} working days (Sundays excluded).</p>}
+          {hiddenMoney && <p className="mt-3 text-xs text-fg-muted">Privacy: {user.role === "AGENT" ? "you see your own earnings only." : "you see earnings for your own team only."} Calls, links and approvals are shown for everyone.</p>}
+          <p className="mt-1 text-xs text-fg-muted">Calls by call date, links by sent date, approvals and earnings by approval date.{month === monthKey() && ` Calls target = daily target × ${days} working ${days === 1 ? "day" : "days"} (Sundays excluded).`}</p>
         </>
       )}
     </div>
@@ -148,7 +156,7 @@ export default async function LeaderboardPage({ searchParams }: { searchParams: 
 function Metric({ icon: Icon, label, value }: { icon: typeof PhoneCall; label: string; value: string }) {
   return (
     <div>
-      <p className="flex items-center gap-1 text-[11px] text-fg-subtle"><Icon className="hidden h-3 w-3 md:inline" aria-hidden />{label}</p>
+      <p className="flex items-center gap-1 text-[11px] text-fg-muted"><Icon className="hidden h-3 w-3 md:inline" aria-hidden />{label}</p>
       <p className="font-medium">{value}</p>
     </div>
   );
@@ -158,11 +166,11 @@ function TargetBar({ label, value, max }: { label: string; value: number; max: n
   const pct = max > 0 ? Math.round((value / max) * 100) : 0;
   return (
     <div>
-      <div className="mb-1 flex justify-between text-[11px] text-fg-subtle">
+      <div className="mb-1 flex justify-between text-[11px] text-fg-muted">
         <span>{label} {formatNum(value)}/{formatNum(max)}</span>
         <span className="tnum">{Math.min(pct, 999)}%</span>
       </div>
-      <Progress value={value} max={max} tone={pct >= 100 ? "success" : pct >= 60 ? "primary" : "warning"} />
+      <Progress value={value} max={max} tone={pct >= 100 ? "success" : pct >= 60 ? "primary" : "warning"} label={`${label} against target`} />
     </div>
   );
 }

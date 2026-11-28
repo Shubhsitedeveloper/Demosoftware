@@ -16,31 +16,31 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <div className="absolute -top-32 -right-32 h-96 w-96 rounded-full bg-[#1f6feb] opacity-35 blur-3xl" aria-hidden />
         <div className="absolute bottom-0 left-0 h-72 w-72 rounded-full bg-[#0f8a5f] opacity-25 blur-3xl" aria-hidden />
         <div className="relative flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/10 ring-1 ring-white/20"><CreditCard className="h-4 w-4" /></span>
+          <span className="grid h-9 w-9 place-items-center rounded-lg bg-white/10 ring-1 ring-white/20"><CreditCard className="h-4 w-4" aria-hidden /></span>
           <span className="font-semibold">{agency}</span>
         </div>
         <div className="relative max-w-md">
-          <h1 className="text-4xl leading-tight font-semibold tracking-tight">Turn every call into a sale.</h1>
+          <p className="text-4xl leading-tight font-semibold tracking-tight">Turn every call into a sale.</p>
           <p className="mt-4 text-white/70">Leads, calling, GroMo links, sales and earnings in one place. AI tells you who to call first and which card to pitch.</p>
           <ul className="mt-8 space-y-3 text-sm text-white/80">
-            <li className="flex items-center gap-3"><Sparkles className="h-4 w-4 text-[#8fc4ff]" /> AI card suggestions and call scripts</li>
-            <li className="flex items-center gap-3"><TrendingUp className="h-4 w-4 text-[#7ee2b8]" /> Live earnings and leaderboard</li>
-            <li className="flex items-center gap-3"><ShieldCheck className="h-4 w-4 text-[#ffd28a]" /> Customer data encrypted and masked</li>
+            <li className="flex items-center gap-3"><Sparkles className="h-4 w-4 text-[#8fc4ff]" aria-hidden /> AI card suggestions and call scripts</li>
+            <li className="flex items-center gap-3"><TrendingUp className="h-4 w-4 text-[#7ee2b8]" aria-hidden /> Live earnings and leaderboard</li>
+            <li className="flex items-center gap-3"><ShieldCheck className="h-4 w-4 text-[#ffd28a]" aria-hidden /> Customer data encrypted and masked</li>
           </ul>
         </div>
-        <p className="relative text-xs text-white/40">For authorised team members only. Every action is recorded.</p>
+        <p className="relative text-xs text-white/60">For authorised team members only. Every action is recorded.</p>
       </section>
-      <section className="flex items-center justify-center px-5 py-12">
+      <main className="flex items-center justify-center px-5 py-12">
         <div className="w-full max-w-sm">
           <div className="mb-8 lg:hidden">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-on-primary"><CreditCard className="h-5 w-5" /></span>
           </div>
-          <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
+          <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
           <p className="mt-1.5 mb-8 text-sm text-fg-muted">Sign in to your {agency} account</p>
           <LoginForm next={next} />
-          <p className="mt-6 text-center text-xs text-fg-subtle">Forgot your password? Ask your admin to reset it.</p>
+          <p className="mt-6 text-center text-[13px] text-fg-muted">Forgot your password? Ask your admin to reset it.</p>
         </div>
-      </section>
+      </main>
     </div>
   );
 }

@@ -1,18 +1,18 @@
 import Link from "next/link";
 import {
-  AlarmClock, ArrowRight, BadgeIndianRupee, CheckCircle2, Flame, IndianRupee, Link2, PhoneCall, PhoneIncoming, Percent, Trophy,
+  AlarmClock, ArrowRight, BadgeIndianRupee, CheckCircle2, Circle, FileUp, Flame, IndianRupee, Link2, PhoneCall, PhoneIncoming, Percent, Trophy, Users,
 } from "lucide-react";
 import { requireUser, type CurrentUser } from "@/lib/auth";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Avatar, EmptyState, PageHeader, Progress, Stat, Table } from "@/components/ui/misc";
 import { Badge, ScoreBadge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
-import { formatINR, formatNum } from "@/lib/format";
+import { formatINR, formatNum, plural } from "@/lib/format";
 import { LEAD_STATUS_LABEL, LEAD_STATUS_TONE, type LeadStatus } from "@/lib/constants";
 import { TrendChart } from "@/components/charts/trend-chart";
 import { BarList } from "@/components/charts/bar-list";
 import { Funnel } from "@/components/charts/funnel";
-import { agentDashboard, teamDashboard } from "./_data";
+import { adminSetup, agentDashboard, teamDashboard, teamToday } from "./_data";
 
 export const metadata = { title: "Dashboard" };
 
@@ -32,9 +32,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         title={`${greeting()}, ${user.name.split(" ")[0]}`}
         description={todayLabel()}
         actions={
-          <Link href="/calling" className={buttonClass("primary", "md")}>
-            <PhoneCall className="h-4 w-4" aria-hidden /> Start calling
-          </Link>
+          user.role === "ADMIN" ? (
+            <>
+              <Link href="/team" className={buttonClass("outline", "md")}>
+                <Users className="h-4 w-4" aria-hidden /> Team
+              </Link>
+              <Link href="/sales/import" className={buttonClass("primary", "md")}>
+                <FileUp className="h-4 w-4" aria-hidden /> Import GroMo report
+              </Link>
+            </>
+          ) : (
+            <Link href="/calling" className={buttonClass("primary", "md")}>
+              <PhoneCall className="h-4 w-4" aria-hidden /> Start calling
+            </Link>
+          )
         }
       />
       {denied && (
@@ -52,6 +63,17 @@ async function AgentView({ user }: { user: CurrentUser }) {
   const pct = d.callTarget ? Math.round((d.calls / d.callTarget) * 100) : 0;
   return (
     <div className="space-y-5">
+      {d.cardsWithoutMyLink > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary-soft/50 p-4 text-sm" role="status">
+          <p className="min-w-0 flex-1 basis-56">
+            <span className="font-medium">Save your GroMo links.</span>{" "}
+            {d.cardsWithNoLink > 0
+              ? `${plural(d.cardsWithNoLink, "card")} cannot be shared until you add your link.`
+              : `${plural(d.cardsWithoutMyLink, "card")} still ${d.cardsWithoutMyLink === 1 ? "uses" : "use"} the agency's default link, so add your own to be sure each sale is credited to you.`}
+          </p>
+          <Link href="/cards" className={buttonClass("outline", "sm")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Add my links</Link>
+        </div>
+      )}
       <Card className="p-5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -62,19 +84,19 @@ async function AgentView({ user }: { user: CurrentUser }) {
             </p>
           </div>
           <p className="text-sm text-fg-muted">
-            {pct >= 100 ? "Target reached. Great work." : `${pct}% of target · ${Math.max(0, d.callTarget - d.calls)} calls to go`}
+            {pct >= 100 ? "Target reached. Great work." : `${pct}% of target · ${plural(Math.max(0, d.callTarget - d.calls), "call")} to go`}
           </p>
         </div>
         <div className="mt-3">
-          <Progress value={d.calls} max={d.callTarget} tone={pct >= 100 ? "success" : "primary"} />
+          <Progress value={d.calls} max={d.callTarget} tone={pct >= 100 ? "success" : "primary"} label="Calls today against target" />
         </div>
       </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Connected today" value={d.connected} icon={PhoneIncoming} tone="info" sub={d.calls ? `${Math.round((d.connected / d.calls) * 100)}% connect rate` : undefined} />
         <Stat label="Links sent today" value={d.links} icon={Link2} tone="warning" />
-        <Stat label="Approvals (month)" value={d.approvals} icon={CheckCircle2} tone="success" sub={`Target ${d.salesTarget}`} />
-        <Stat label="My earnings (month)" value={formatINR(d.earning)} icon={IndianRupee} tone="primary" />
+        <Stat label="Approvals this month" value={d.approvals} icon={CheckCircle2} tone="success" sub={`Target ${d.salesTarget}`} />
+        <Stat label="My earnings this month" value={formatINR(d.earning)} icon={IndianRupee} tone="primary" sub={d.gross ? `${user.payoutShare}% of ${formatINR(d.gross)}` : `Your share is ${user.payoutShare}%`} />
       </div>
 
       <Card>
@@ -89,10 +111,10 @@ async function AgentView({ user }: { user: CurrentUser }) {
         />
         <CardBody className="space-y-4">
           <div className="flex flex-wrap gap-2">
-            <Link href="/followups" className={`rounded-xl px-3 py-2 text-sm ${d.overdue ? "bg-danger-soft text-danger" : "bg-surface-2 text-fg-muted"}`}>
-              <span className="tnum font-semibold">{d.overdue}</span> overdue follow-ups
+            <Link href="/followups" className={`inline-flex min-h-11 items-center gap-1 rounded-xl px-3 py-2 text-sm ${d.overdue ? "bg-danger-soft text-danger" : "bg-surface-2 text-fg-muted"}`}>
+              <span className="tnum font-semibold">{d.overdue}</span> overdue {d.overdue === 1 ? "follow-up" : "follow-ups"}
             </Link>
-            <span className="rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">
+            <span className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-surface-2 px-3 py-2 text-sm text-fg-muted">
               <span className="tnum font-semibold text-fg">{d.dueToday}</span> due today
             </span>
           </div>
@@ -102,7 +124,7 @@ async function AgentView({ user }: { user: CurrentUser }) {
             <ul className="divide-y divide-border rounded-xl border border-border">
               {d.hotLeads.map((l) => (
                 <li key={l.id}>
-                  <Link href={`/leads/${l.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/60">
+                  <Link href={`/leads/${l.id}`} prefetch={false} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-2/60">
                     <Avatar name={l.name} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{l.name}</p>
@@ -130,9 +152,27 @@ async function AgentView({ user }: { user: CurrentUser }) {
 }
 
 async function TeamView({ user }: { user: CurrentUser }) {
-  const d = await teamDashboard(user);
+  const [d, setup, todayRows] = await Promise.all([teamDashboard(user), user.role === "ADMIN" ? adminSetup() : Promise.resolve(null), teamToday(user)]);
+  const isAdmin = user.role === "ADMIN";
   return (
     <div className="space-y-5">
+      {setup && (
+        <Card>
+          <CardHeader title="Finish setting up" description={`${setup.filter((s) => s.done).length} of ${setup.length} steps done. This card disappears when everything is ready.`} />
+          <ol className="divide-y divide-border">
+            {setup.map((s, i) => (
+              <li key={s.key} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                {s.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-label="Done" /> : <Circle className="h-5 w-5 shrink-0 text-fg-subtle" aria-label="To do" />}
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className={`text-sm font-medium ${s.done ? "text-fg-muted line-through" : ""}`}>{i + 1}. {s.title}</p>
+                  <p className="text-xs text-fg-muted">{s.detail}</p>
+                </div>
+                {!s.done && <Link href={s.href} className={buttonClass("outline", "sm")}>{s.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat
           label="Calls today"
@@ -141,23 +181,60 @@ async function TeamView({ user }: { user: CurrentUser }) {
           tone="primary"
           sub={d.callTarget ? `Target ${formatNum(d.callTarget)} · ${d.connectedToday} connected` : `${d.connectedToday} connected`}
         />
-        <Stat label="Links sent today" value={formatNum(d.linksToday)} icon={Link2} tone="warning" />
-        <Stat label="Approvals (month)" value={formatNum(d.approvalsMonth)} icon={CheckCircle2} tone="success" />
-        <Stat label="GroMo earnings (month)" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="primary" sub={`Agent payout ${formatINR(d.payoutMonth)}`} />
+        <Stat label="Links sent today" value={formatNum(d.linksToday)} icon={Link2} tone="warning" sub={`${formatNum(d.linksMonth)} this month`} />
+        <Stat label="Approvals this month" value={formatNum(d.approvalsMonth)} icon={CheckCircle2} tone="success" sub="by approval date" />
+        <Stat label="GroMo earnings" value={formatINR(d.earningMonth)} icon={BadgeIndianRupee} tone="primary" sub={isAdmin ? `Agents ${formatINR(d.payoutMonth)} · agency ${formatINR(d.marginMonth)}` : `Agent share ${formatINR(d.payoutMonth)}`} />
         <div className="col-span-2 lg:col-span-1">
-          <Stat label="Conversion" value={`${d.conversion}%`} icon={Percent} tone="info" sub={`${d.linksMonth} links → ${d.approvalsMonth} approved`} />
+          <Stat label="Conversion" value={`${d.conversion}%`} icon={Percent} tone="info" sub={`${formatNum(d.approvalsMonth)} approved of ${plural(d.linksMonth, "link")} this month`} />
         </div>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <Card className="mb-5">
+        <CardHeader title="Team today" description="Calls, connected calls and links since midnight, and follow-ups that are overdue right now" />
+        <CardBody className="px-0">
+          {todayRows.length === 0 ? (
+            <div className="px-5"><EmptyState title="No active agents yet" description="Add your team on the Team page to see their day here." /></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <thead>
+                  <tr>
+                    <th scope="col">Agent</th>
+                    <th scope="col" className="text-right">Calls</th>
+                    <th scope="col" className="text-right">Connected</th>
+                    <th scope="col" className="text-right">Links</th>
+                    <th scope="col" className="text-right">Overdue</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {todayRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="max-w-[9rem] truncate font-medium">{r.name}</td>
+                      <td className="tnum text-right">
+                        {formatNum(r.calls)}
+                        {r.target ? <span className="text-fg-subtle"> / {r.target}</span> : null}
+                      </td>
+                      <td className="tnum text-right">{formatNum(r.connected)}</td>
+                      <td className="tnum text-right">{formatNum(r.links)}</td>
+                      <td className="tnum text-right">{r.overdue > 0 ? <Badge tone="danger">{formatNum(r.overdue)}</Badge> : <span className="text-fg-subtle">0</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+          )}
+        </CardBody>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Calls — last 14 days" />
+          <CardHeader title="Calls in the last 14 days" />
           <CardBody>
             <TrendChart data={d.trend} series={[{ key: "calls", label: "Calls", color: 1 }]} />
           </CardBody>
         </Card>
         <Card>
-          <CardHeader title="Links and approvals — last 14 days" />
+          <CardHeader title="Links and approvals in the last 14 days" description="Links by sent date, approvals by approval date" />
           <CardBody>
             <TrendChart
               data={d.trend}
@@ -170,7 +247,7 @@ async function TeamView({ user }: { user: CurrentUser }) {
         </Card>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader title="Sales funnel" description="All leads by current status" />
           <CardBody>
@@ -189,7 +266,7 @@ async function TeamView({ user }: { user: CurrentUser }) {
         </Card>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader
             title="Leaderboard"
@@ -204,19 +281,19 @@ async function TeamView({ user }: { user: CurrentUser }) {
             {d.leaderboard.length ? (
               <ol className="space-y-2">
                 {d.leaderboard.map((a, i) => (
-                  <li key={a.id} className="flex items-center gap-3 rounded-xl px-2 py-2">
-                    <span className={`tnum grid h-7 w-7 place-items-center rounded-full text-xs font-semibold ${i === 0 ? "bg-warning-soft text-warning" : "bg-surface-2 text-fg-muted"}`}>
+                  <li key={a.id} className="flex min-w-0 items-center gap-3 rounded-xl px-2 py-2">
+                    <span className={`tnum grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${i === 0 ? "bg-warning-soft text-warning" : "bg-surface-2 text-fg-muted"}`}>
                       {i === 0 ? <Trophy className="h-3.5 w-3.5" aria-label="Rank 1" /> : i + 1}
                     </span>
                     <Avatar name={a.name} />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{a.name}</span>
-                    <span className="tnum text-xs text-fg-muted">{a.approvals} approved</span>
-                    <span className="tnum w-20 text-right text-sm font-semibold">{formatINR(a.earning)}</span>
+                    <span className="tnum hidden text-xs text-fg-muted sm:inline">{a.approvals} approved</span>
+                    <span className="tnum shrink-0 text-right text-sm font-semibold">{formatINR(a.earning)}</span>
                   </li>
                 ))}
               </ol>
             ) : (
-              <EmptyState icon={Trophy} title="The leaderboard is empty" />
+              <EmptyState icon={Trophy} title="No approvals yet this month" description="Agents appear here after their first approved card." />
             )}
           </CardBody>
         </Card>
@@ -226,10 +303,10 @@ async function TeamView({ user }: { user: CurrentUser }) {
             <Table>
               <thead>
                 <tr>
-                  <th>Source</th>
-                  <th className="text-right!">Leads</th>
-                  <th className="text-right!">Approved</th>
-                  <th className="text-right!">Rate</th>
+                  <th scope="col">Source</th>
+                  <th scope="col" className="text-right!">Leads</th>
+                  <th scope="col" className="text-right!">Approved</th>
+                  <th scope="col" className="text-right!">Rate</th>
                 </tr>
               </thead>
               <tbody>

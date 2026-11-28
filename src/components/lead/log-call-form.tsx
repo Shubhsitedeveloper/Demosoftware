@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { CalendarClock, Check, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, Textarea } from "@/components/ui/input";
 import { cn } from "@/components/ui/cn";
 import {
-  CALL_OUTCOMES, CALL_OUTCOME_LABEL, EMPLOYMENT_LABEL, LEAD_STATUSES, LEAD_STATUS_LABEL,
+  CALL_OUTCOMES, CALL_OUTCOME_LABEL, EMPLOYMENT_LABEL, LEAD_STATUS_LABEL, MANUAL_LEAD_STATUSES, isManualLeadStatus,
   type CallOutcome, type Employment, type LeadStatus,
 } from "@/lib/constants";
 import { formatDate, formatINR } from "@/lib/format";
@@ -50,7 +50,21 @@ export function LogCallForm({
   const [profile, setProfile] = useState<LogCallInput["profile"]>(undefined);
   const [aiPending, startAi] = useTransition();
   const [saving, setSaving] = useState(false);
+  const busy = useRef(false); // blocks a second save before React re-renders (double tap, Ctrl+Enter twice)
+  const suggestionRef = useRef<HTMLDivElement>(null);
   const presets = useMemo(() => followUpPresets(), []);
+  // Link Sent / Applied / Approved / Rejected follow the application, so they cannot be picked here.
+  const derived = !isManualLeadStatus(status);
+  const statusOptions = derived ? (status === "LINK_SENT" ? (["NOT_INTERESTED"] as LeadStatus[]) : []) : MANUAL_LEAD_STATUSES;
+
+  function pickOutcome(o: CallOutcome | null) {
+    setOutcome(o);
+    // "Call back later" always needs a time: pre-select the next sensible slot, the agent can change it.
+    if (o === "CALLBACK" && !followUp && presets.length) {
+      setCustom(false);
+      setFollowUp((presets.find((p) => p.at.getTime() - Date.now() > 90 * 60000) ?? presets[0]).at);
+    }
+  }
 
   // Reset when the lead changes (calling mode)
   useEffect(() => {
@@ -63,25 +77,27 @@ export function LogCallForm({
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [contenteditable]")) return;
       const n = Number(e.key);
-      if (n >= 1 && n <= CALL_OUTCOMES.length) { setOutcome(CALL_OUTCOMES[n - 1]); e.preventDefault(); }
+      if (n >= 1 && n <= CALL_OUTCOMES.length) { pickOutcome(CALL_OUTCOMES[n - 1]); e.preventDefault(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shortcuts]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shortcuts, followUp, presets]);
 
   function cleanNote() {
     startAi(async () => {
-      const r = await aiCleanNoteAction(note);
+      const r = await aiCleanNoteAction(note, leadId);
       if (!r.ok) { toast.error(r.error); return; }
       setSuggestion(r.data);
+      requestAnimationFrame(() => suggestionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
     });
   }
 
   function acceptSuggestion() {
     if (!suggestion) return;
     setNote(suggestion.summary);
-    if (suggestion.suggestedStatus) setNewStatus(suggestion.suggestedStatus);
-    if (suggestion.followUpAt) setFollowUp(new Date(suggestion.followUpAt));
+    if (suggestion.suggestedStatus && statusOptions.includes(suggestion.suggestedStatus)) setNewStatus(suggestion.suggestedStatus);
+    if (suggestion.followUpAt && new Date(suggestion.followUpAt).getTime() > Date.now()) { setCustom(false); setFollowUp(new Date(suggestion.followUpAt)); }
     const ex = suggestion.extracted;
     const p: NonNullable<LogCallInput["profile"]> = {};
     if (ex.monthlyIncome) p.monthlyIncome = Math.round(ex.monthlyIncome);
@@ -94,6 +110,11 @@ export function LogCallForm({
   }
 
   async function submit() {
+    if (busy.current) return;
+    if (!outcome && !note.trim() && newStatus === status && !followUp) { toast.error("Select a call result or add a note"); return; }
+    if (outcome === "CALLBACK" && !followUp) { toast.error("Pick a follow-up time for the call back"); return; }
+    if (followUp && followUp.getTime() < Date.now() - 60_000) { toast.error("Follow-up time is in the past. Pick a later time."); return; }
+    busy.current = true;
     setSaving(true);
     try {
       const ok = await onSubmit({
@@ -108,6 +129,7 @@ export function LogCallForm({
         setOutcome(null); setNote(""); setFollowUp(null); setCustom(false); setProfile(undefined);
       }
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   }
@@ -125,9 +147,9 @@ export function LogCallForm({
     <div className="space-y-4">
       <div>
         <p className="mb-2 text-[13px] font-medium text-fg">Call result</p>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" role="group" aria-label="Call result">
           {CALL_OUTCOMES.map((o, i) => (
-            <Chip key={o} active={outcome === o} tone={OUTCOME_TONE[o]} onClick={() => setOutcome(outcome === o ? null : o)} shortcut={shortcuts ? String(i + 1) : undefined}>
+            <Chip key={o} active={outcome === o} tone={OUTCOME_TONE[o]} onClick={() => pickOutcome(outcome === o ? null : o)} shortcut={shortcuts ? String(i + 1) : undefined}>
               {CALL_OUTCOME_LABEL[o]}
             </Chip>
           ))}
@@ -150,7 +172,7 @@ export function LogCallForm({
           rows={3}
         />
         {suggestion && (
-          <div className="animate-in mt-2 rounded-xl border border-accent/30 bg-accent-soft p-3 text-[13px]">
+          <div ref={suggestionRef} className="animate-in mt-2 scroll-mb-28 rounded-xl border border-accent/30 bg-accent-soft p-3 text-[13px]">
             <p className="mb-1 flex items-center gap-1.5 font-medium text-accent"><Sparkles className="h-3.5 w-3.5" /> {suggestion.ai ? "AI suggestion" : "Smart suggestion"}</p>
             <p className="text-fg">{suggestion.summary}</p>
             <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-fg-muted">
@@ -168,13 +190,23 @@ export function LogCallForm({
           </div>
         )}
         {profile && (
-          <p className="mt-2 text-xs text-fg-muted">Profile will also be updated: {Object.entries(profile).map(([k, v]) => `${k}: ${v}`).join(", ")}</p>
+          <p className="mt-2 text-xs text-fg-muted">
+            Profile will also be updated: {[
+              profile.monthlyIncome != null && `Income ${formatINR(profile.monthlyIncome)}`,
+              profile.cibil != null && `CIBIL ${profile.cibil}`,
+              profile.city && `City ${profile.city}`,
+              profile.employment && `Employment ${EMPLOYMENT_LABEL[profile.employment]}`,
+            ].filter(Boolean).join(", ")}
+          </p>
         )}
       </div>
 
       <div>
-        <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium"><CalendarClock className="h-3.5 w-3.5 text-fg-muted" /> Follow-up</p>
-        <div className="flex flex-wrap gap-2">
+        <p className="mb-2 flex items-center gap-1.5 text-[13px] font-medium">
+          <CalendarClock className="h-3.5 w-3.5 text-fg-muted" aria-hidden /> Follow-up
+          {outcome === "CALLBACK" && <span className="font-normal text-fg-muted">(needed for a call back)</span>}
+        </p>
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap" role="group" aria-label="Follow-up time">
           {presets.map((p) => (
             <Chip key={p.label} active={!custom && followUp?.getTime() === p.at.getTime()} onClick={() => { setCustom(false); setFollowUp(followUp?.getTime() === p.at.getTime() ? null : p.at); }}>
               {p.label}
@@ -186,7 +218,7 @@ export function LogCallForm({
           <input
             type="datetime-local"
             aria-label="Follow-up date and time (IST)"
-            className="mt-2 h-10 w-full rounded-xl border border-border-strong bg-surface px-3 text-fg focus:border-primary focus:outline-none sm:w-auto"
+            className="mt-2 h-11 w-full rounded-xl md:h-10 border border-border-strong bg-surface px-3 text-fg focus:border-primary focus:outline-none sm:w-auto"
             min={toIstLocal(new Date())}
             value={followUp ? toIstLocal(followUp) : ""}
             onChange={(e) => setFollowUp(parseIstLocal(e.target.value))}
@@ -195,27 +227,38 @@ export function LogCallForm({
         {followUp && (
           <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-primary-soft px-2 py-1 text-xs text-primary">
             {formatDate(followUp, true)}
-            <button type="button" onClick={() => { setFollowUp(null); setCustom(false); }} aria-label="Remove follow-up" className="-m-2 grid h-8 w-8 cursor-pointer place-items-center"><X className="h-3 w-3" /></button>
+            <button type="button" onClick={() => { setFollowUp(null); setCustom(false); }} aria-label="Remove follow-up" className="-my-3 -mr-3 grid h-11 w-11 cursor-pointer place-items-center"><X className="h-3 w-3" /></button>
           </p>
         )}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-        <div>
-          <label htmlFor={`status-${leadId}`} className="mb-1.5 block text-[13px] font-medium">Status</label>
+      <div>
+        <label htmlFor={`status-${leadId}`} className="mb-1.5 block text-[13px] font-medium">Status</label>
+        {derived && statusOptions.length === 0 ? (
+          <p id={`status-${leadId}`} className="rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] text-fg-muted">
+            <b className="font-medium text-fg">{LEAD_STATUS_LABEL[status as LeadStatus] ?? status}</b> · follows the customer&apos;s application
+          </p>
+        ) : (
           <Select id={`status-${leadId}`} value={newStatus} onChange={(e) => setNewStatus(e.target.value)}>
-            {LEAD_STATUSES.map((s) => (
+            {derived && <option value={status}>{LEAD_STATUS_LABEL[status as LeadStatus] ?? status} (set automatically)</option>}
+            {statusOptions.map((s) => (
               <option key={s} value={s}>{LEAD_STATUS_LABEL[s]}</option>
             ))}
           </Select>
-        </div>
-        <div className={cn("flex gap-2", secondary ? "justify-between" : "justify-end")}>
-          {secondary}
-          <Button type="button" onClick={submit} loading={saving} className="min-w-32">
-            {submitLabel}
-            {shortcuts && <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[10px] opacity-70 lg:inline">⌘↵</kbd>}
-          </Button>
-        </div>
+        )}
+      </div>
+
+      {/* On phones the save bar stays in reach above the bottom navigation. */}
+      <div className={cn(
+        "sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-20 -mx-2 flex gap-2 rounded-2xl border border-border bg-surface p-2 shadow-pop",
+        "lg:static lg:mx-0 lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none lg:backdrop-blur-none",
+        secondary ? "justify-between" : "justify-end",
+      )}>
+        {secondary}
+        <Button type="button" onClick={submit} loading={saving} className="min-w-32 flex-1 lg:flex-none">
+          {submitLabel}
+          {shortcuts && <kbd className="hidden rounded border border-current/30 px-1 font-mono text-[10px] opacity-70 lg:inline">⌘↵</kbd>}
+        </Button>
       </div>
     </div>
   );

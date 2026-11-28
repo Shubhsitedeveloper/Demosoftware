@@ -7,25 +7,28 @@
   --surface: #ffffff;
   --surface-2: #f1f3f9;
   --fg: #0e1324;
-  --fg-muted: #5a6275;
-  --fg-subtle: #8a91a3;
+  --fg-muted: #4d5568;
+  --fg-subtle: #646c7f;
   --border: #e3e6ef;
   --border-strong: #cfd4e2;
   --primary: #2f4bea;
   --primary-hover: #2440d6;
   --primary-soft: #eceffe;
   --on-primary: #ffffff;
-  --success: #0f8a5f;
+  --success: #0a7350;
   --success-soft: #e3f5ec;
-  --warning: #b45d06;
+  --warning: #9a4e03;
   --warning-soft: #fdf1e1;
-  --danger: #d12c2c;
+  --danger: #c02222;
   --danger-soft: #fdeaea;
-  --info: #0b6fb8;
+  --info: #0a629f;
   --info-soft: #e5f1fb;
-  --accent: #0b7a86;
+  --accent: #086a75;
   --accent-soft: #e0f4f5;
   --ring: #2f4bea;
+  --success-solid: #0a7350;
+  --danger-solid: #c02222;
+  --on-solid: #ffffff;
   --shadow: 0 1px 2px rgb(14 19 36 / 0.05), 0 1px 1px rgb(14 19 36 / 0.03);
   --shadow-lg: 0 12px 32px -8px rgb(14 19 36 / 0.18), 0 2px 6px rgb(14 19 36 / 0.06);
 }
@@ -36,7 +39,7 @@
   --surface-2: #1a1f30;
   --fg: #eef0f7;
   --fg-muted: #a3aabd;
-  --fg-subtle: #737b90;
+  --fg-subtle: #959db1;
   --border: #242a3d;
   --border-strong: #323a52;
   --primary: #6b82ff;
@@ -54,6 +57,10 @@
   --accent: #4fd1dc;
   --accent-soft: #0e2a2e;
   --ring: #6b82ff;
+  --success-solid: #3ccf91;
+  --danger-solid: #ff6b6b;
+  --on-solid: #0b0e17;
+  color-scheme: dark;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-lg: 0 16px 40px -8px rgb(0 0 0 / 0.6);
 }
@@ -82,13 +89,17 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-ring: var(--ring);
+  --color-success-solid: var(--success-solid);
+  --color-danger-solid: var(--danger-solid);
+  --color-on-solid: var(--on-solid);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);
 }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; color-scheme: light; }
+html, body { overflow-x: clip; }
 body {
   background: var(--bg);
   color: var(--fg);
@@ -110,7 +121,7 @@ input, select, textarea { font-size: 16px; }
 .skeleton { position: relative; overflow: hidden; background: var(--surface-2); border-radius: 8px; }
 .skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.25), transparent); animation: shimmer 1.4s infinite; }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 dialog::backdrop { background: rgb(8 10 20 / 0.5); backdrop-filter: blur(2px); }

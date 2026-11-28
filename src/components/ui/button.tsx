@@ -9,14 +9,14 @@ const variants: Record<Variant, string> = {
   secondary: "bg-surface-2 text-fg hover:bg-border",
   outline: "border border-border-strong bg-surface text-fg hover:bg-surface-2",
   ghost: "text-fg-muted hover:bg-surface-2 hover:text-fg",
-  danger: "bg-danger text-white hover:opacity-90",
-  success: "bg-success text-white hover:opacity-90",
+  danger: "bg-danger-solid text-on-solid hover:opacity-90",
+  success: "bg-success-solid text-on-solid hover:opacity-90",
 };
 const sizes: Record<Size, string> = {
-  sm: "h-8 px-3 text-[13px] gap-1.5 rounded-lg",
-  md: "h-10 px-4 text-sm gap-2 rounded-xl",
+  sm: "h-10 px-3 text-[13px] gap-1.5 rounded-lg md:h-8",
+  md: "h-11 px-4 text-sm gap-2 rounded-xl md:h-10",
   lg: "h-12 px-5 text-[15px] gap-2 rounded-xl",
-  icon: "h-10 w-10 rounded-xl",
+  icon: "h-11 w-11 rounded-xl md:h-10 md:w-10",
 };
 
 export function buttonClass(variant: Variant = "primary", size: Size = "md", className?: string) {

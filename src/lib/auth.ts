@@ -6,12 +6,20 @@ import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { clientInfo } from "./request";
+import { throttleCheck, throttleClear, throttleFail, throttleCleanup } from "./throttle";
 import type { Role } from "./constants";
 
 export const SESSION_COOKIE = "gcrm_session";
 const SESSION_DAYS = 7;
-const MAX_FAILED = 5;
-const LOCK_MINUTES = 15;
+const IDLE_HOURS = 72; // signed out after 3 days without use
+const TOUCH_MINUTES = 10;
+const WINDOW_MS = 15 * 60_000;
+const MAX_PER_EMAIL_IP = 5; // wrong passwords from one device for one account
+const MAX_PER_IP = 40; // wrong passwords from one device across all accounts
+const SLOW_AFTER = 5; // wrong passwords for one account from anywhere: after this every attempt is delayed, never blocked
+const SLOW_MS = 3000;
+
+const secureCookie = () => (process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === "true" : process.env.NODE_ENV === "production");
 
 export type CurrentUser = {
   id: string;
@@ -37,10 +45,12 @@ export async function createSession(userId: string) {
   const { ip, userAgent } = await clientInfo();
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
   await db.session.create({ data: { tokenHash: sha256(token), userId, expiresAt, ip, userAgent } });
+  // housekeeping: drop expired sessions and counters
+  await Promise.all([db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } }), throttleCleanup()]).catch(() => {});
   const jar = await cookies();
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.COOKIE_SECURE === "true",
+    secure: secureCookie(),
     sameSite: "lax",
     path: "/",
     expires: expiresAt,
@@ -54,7 +64,7 @@ export async function destroySession() {
   jar.delete(SESSION_COOKIE);
 }
 
-export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+async function loadUser(touch: boolean): Promise<CurrentUser | null> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
@@ -63,9 +73,22 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     include: { user: true },
   });
   if (!session || session.expiresAt < new Date() || !session.user.active) return null;
+  const idleMs = Date.now() - session.lastSeenAt.getTime();
+  if (idleMs > IDLE_HOURS * 3600_000) {
+    await db.session.deleteMany({ where: { id: session.id } }).catch(() => {});
+    return null;
+  }
+  if (touch && idleMs > TOUCH_MINUTES * 60_000) {
+    await db.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date() } }).catch(() => {});
+  }
   const u = session.user;
   return { id: u.id, name: u.name, email: u.email, role: u.role as Role, leaderId: u.leaderId, payoutShare: u.payoutShare };
-});
+}
+
+export const getCurrentUser = cache(() => loadUser(true));
+
+/** For background polling: reads the session without counting as activity, so an open tab still times out. */
+export const getPassiveUser = () => loadUser(false);
 
 export async function requireUser(roles?: Role[]): Promise<CurrentUser> {
   const user = await getCurrentUser();
@@ -84,27 +107,44 @@ export async function actionUser(roles?: Role[]): Promise<CurrentUser> {
 
 export type LoginResult = { ok: true } | { ok: false; error: string };
 
-export async function verifyLogin(email: string, password: string): Promise<{ userId: string } | { error: string }> {
-  const user = await db.user.findUnique({ where: { email: email.toLowerCase().trim() } });
-  // Constant-ish time: always run bcrypt
-  const hash = user?.passwordHash ?? "$2a$12$CwTycUXWue0Thq9StjUM0uJ8.EXAMPLEHASHPADDINGxxxxxxxxxx";
-  if (user?.lockedUntil && user.lockedUntil > new Date()) {
-    return { error: `Account is locked for ${LOCK_MINUTES} minutes. Try again later.` };
+const GENERIC = "Incorrect email or password";
+
+export async function verifyLogin(emailRaw: string, password: string): Promise<{ userId: string } | { error: string }> {
+  const email = emailRaw.toLowerCase().trim();
+  const { ip } = await clientInfo();
+  // Hard blocks apply only to a known device (IP). Without a trustworthy IP we slow guesses down
+  // instead, so nobody can lock a colleague (or the owner) out by typing wrong passwords.
+  const knownIp = ip !== "direct" && ip !== "unknown";
+  const kDevice = `login:${email}:${ip}`;
+  const kIp = `loginip:${ip}`;
+  const kEmail = `login:${email}`;
+  const [a, perIp, b] = await Promise.all([
+    knownIp ? throttleCheck(kDevice, MAX_PER_EMAIL_IP) : Promise.resolve({ ok: true, retryAfter: 0 }),
+    knownIp ? throttleCheck(kIp, MAX_PER_IP) : Promise.resolve({ ok: true, retryAfter: 0 }),
+    throttleCheck(kEmail, SLOW_AFTER),
+  ]);
+  if (!a.ok || !perIp.ok) {
+    const mins = Math.max(1, Math.ceil(Math.max(a.retryAfter, perIp.retryAfter) / 60));
+    // Same wording whether or not the account exists.
+    return { error: `Too many wrong attempts. Try again in ${mins} ${mins === 1 ? "minute" : "minutes"}.` };
   }
+  // Account under attack from many places: every attempt waits, but the right password still works.
+  if (!b.ok) await new Promise((r) => setTimeout(r, SLOW_MS));
+  const user = await db.user.findUnique({ where: { email } });
+  // Always run bcrypt so timing does not reveal whether the account exists.
+  const hash = user?.passwordHash ?? "$2b$12$C6UzMDM.H6dfI/f/IKcEeO5Yv1YxhQbZb4GJcWnVZQH0R1P0Qx3zS";
   const ok = await bcrypt.compare(password, hash).catch(() => false);
   if (!user || !ok || !user.active) {
-    if (user) {
-      const failed = user.failedLogins + 1;
-      await db.user.update({
-        where: { id: user.id },
-        data: {
-          failedLogins: failed >= MAX_FAILED ? 0 : failed,
-          lockedUntil: failed >= MAX_FAILED ? new Date(Date.now() + LOCK_MINUTES * 60000) : null,
-        },
-      });
-    }
-    return { error: "Incorrect email or password" };
+    await Promise.all([
+      throttleFail(kEmail, WINDOW_MS),
+      ...(knownIp ? [throttleFail(kDevice, WINDOW_MS), throttleFail(kIp, WINDOW_MS)] : []),
+    ]);
+    return { error: GENERIC };
   }
-  await db.user.update({ where: { id: user.id }, data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  await Promise.all([
+    throttleClear(kDevice),
+    throttleClear(kEmail),
+    db.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }),
+  ]);
   return { userId: user.id };
 }

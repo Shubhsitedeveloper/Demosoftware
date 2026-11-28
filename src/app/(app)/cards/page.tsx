@@ -9,14 +9,15 @@ export default async function CardsPage() {
   const user = await requireUser();
   const isAdmin = user.role === "ADMIN";
   const [products, links] = await Promise.all([
-    db.product.findMany({ where: isAdmin ? {} : { active: true }, orderBy: [{ active: "desc" }, { commission: "desc" }] }),
+    db.product.findMany({ where: isAdmin ? {} : { active: true }, orderBy: [{ active: "desc" }, { commission: "desc" }, { id: "asc" }] }),
     db.productLink.findMany({ where: { userId: user.id }, select: { productId: true, url: true } }),
   ]);
   return (
     <div className="animate-in">
-      <PageHeader title="Cards & GroMo links" description="Which card to pitch to whom, plus your own GroMo links" />
+      <PageHeader title="Cards & GroMo links" description={isAdmin ? "The card catalog, eligibility rules, commissions and default GroMo links" : "Which card to pitch to whom, what you earn on each, and your own GroMo links"} />
       <CardsView
         isAdmin={isAdmin}
+        share={isAdmin ? null : user.payoutShare}
         cards={products.map((p) => ({
           id: p.id, name: p.name, bank: p.bank, joiningFee: p.joiningFee, annualFee: p.annualFee, minIncome: p.minIncome, minCibil: p.minCibil,
           minAge: p.minAge, maxAge: p.maxAge, employment: p.employment, cities: p.cities, ltf: p.ltf, highlights: p.highlights,

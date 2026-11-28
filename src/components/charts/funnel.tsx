@@ -11,20 +11,20 @@ export function Funnel({ stages }: { stages: { stage: string; value: number }[] 
           const prev = i > 0 ? stages[i - 1].value : null;
           const step = prev ? Math.round((s.value / prev) * 100) : null;
           return (
-            <li key={s.stage} className="grid grid-cols-[88px_1fr_auto] items-center gap-3 text-[13px]">
+            <li key={s.stage} className="grid grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-2 text-[13px] sm:grid-cols-[88px_minmax(0,1fr)_auto] sm:gap-3">
               <span className="text-fg-muted">{s.stage}</span>
               <div className="h-7 rounded-lg bg-surface-2">
                 <div className="flex h-full items-center rounded-lg px-2" style={{ width: `${Math.max(3, pct)}%`, background: "color-mix(in oklab, var(--series-1) 85%, transparent)" }} />
               </div>
-              <span className="tnum w-20 text-right">
-                <span className="font-medium text-fg">{s.value}</span>
-                {step != null && <span className="ml-1 text-xs text-fg-subtle">{step}%</span>}
+              <span className="tnum w-[4.5rem] text-right sm:w-20">
+                <span className="font-medium text-fg">{s.value.toLocaleString("en-IN")}</span>
+                {step != null && <span className="ml-1 text-xs text-fg-muted">{step}%</span>}
               </span>
             </li>
           );
         })}
       </ol>
-      <p className="mt-3 text-xs text-fg-subtle">% = share of leads that moved on from the previous stage</p>
+      <p className="mt-3 text-xs text-fg-muted">The % shows how many leads moved on from the stage above.</p>
     </div>
   );
 }

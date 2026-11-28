@@ -29,7 +29,7 @@ export function ScoreBadge({ label, score }: { label?: string | null; score?: nu
   return (
     <Badge tone={t} dot>
       {text}
-      {score != null && <span className="tnum opacity-70">{score}</span>}
+      {score != null && <span className="tnum">{score}</span>}
     </Badge>
   );
 }

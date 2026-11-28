@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlarmClock, ArrowLeft, History } from "lucide-react";
+import { AlarmClock, ArrowLeft, History, ShieldAlert } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { canManage, visibleUserIds } from "@/lib/access";
-import { displayPhone } from "@/lib/leads";
+import { contactBlock, displayPhone } from "@/lib/leads";
+import { maskPhone } from "@/lib/phone";
 import { aiEnabled } from "@/lib/ai";
-import { formatDate, relativeTime } from "@/lib/format";
+import { formatDate, plural, relativeTime } from "@/lib/format";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { cardMatchesFor, scopedLead } from "@/components/lead/data";
 import { ProfileCard } from "@/components/lead/profile-card";
@@ -17,9 +18,17 @@ import { Timeline, type TimelineItem } from "@/components/lead/timeline";
 
 export const metadata = { title: "Lead" };
 
-export default async function LeadPage({ params }: { params: Promise<{ id: string }> }) {
+const BLOCKED: Record<string, string> = {
+  dnc: "Not opened: this customer is on the Do-Not-Call list.",
+  consent: "Not opened: there is no consent on record for this customer. Record their consent on the profile first.",
+  limit: "Not opened: you have reached the hourly limit for calls and WhatsApp. Please try again in a little while.",
+  unreadable: "Not opened: this number could not be read. Ask your admin to check the encryption key.",
+};
+
+export default async function LeadPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ blocked?: string }> }) {
   const user = await requireUser();
   const { id } = await params;
+  const { blocked } = await searchParams;
   const base = await scopedLead(user, id);
   if (!base) notFound();
 
@@ -62,6 +71,14 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     ...lead.sales.map((s) => ({ kind: "sale" as const, id: s.id, status: s.status, product: `${s.product.bank} ${s.product.name}`, earning: s.earning, at: s.decidedAt ?? s.appliedAt ?? s.sentAt, by: s.user.name, reference: s.reference })),
   ].sort((a, b) => b.at.getTime() - a.at.getTime());
 
+  // An unreadable number must not take the page down.
+  let phone: string;
+  try { phone = displayPhone(user, lead); } catch { phone = `${maskPhone(lead.phoneLast4)} (unavailable)`; }
+  const blockedMsg = blocked ? BLOCKED[blocked] : undefined;
+  const contactNote = blockedMsg ? null : contactBlock(lead);
+  const calls = lead.activities.filter((a) => a.type === "CALL").length;
+  const callCount = Math.max(lead.callAttempts, calls);
+
   const due = lead.nextFollowUpAt;
   const overdue = due && due <= new Date();
 
@@ -78,16 +95,24 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
         )}
       </div>
 
+      {(blockedMsg || contactNote) && (
+        <p className={`mb-4 flex items-start gap-2 rounded-2xl px-4 py-3 text-sm ${blockedMsg ? "bg-danger-soft text-danger" : "bg-warning-soft text-warning"}`} role={blockedMsg ? "alert" : "status"}>
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>{blockedMsg ?? `${contactNote} Calling and WhatsApp are locked for this lead.`}</span>
+        </p>
+      )}
+
+      {/* Mobile order: profile, log call, send link + cards, timeline. Desktop keeps the three-column layout. */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[320px_minmax(0,1fr)_340px]">
-        <div className="order-1 space-y-5 lg:order-none lg:col-start-2 lg:row-start-1 xl:col-start-1">
+        <div className="order-1 min-w-0 space-y-5 lg:order-none lg:col-start-2 lg:row-start-1 xl:col-start-1">
           <ProfileCard
             role={user.role}
             canManage={manage}
             agents={agents}
             lead={{
-              id: lead.id, name: lead.name, phone: displayPhone(user, lead), city: lead.city, monthlyIncome: lead.monthlyIncome,
+              id: lead.id, name: lead.name, phone, city: lead.city, monthlyIncome: lead.monthlyIncome,
               employment: lead.employment, cibil: lead.cibil, age: lead.age, existingCards: lead.existingCards, source: lead.source,
-              consent: lead.consent, consentAt: lead.consentAt?.toISOString() ?? null, dnc: lead.dnc, status: lead.status,
+              consent: lead.consent, consentAt: lead.consentAt?.toISOString() ?? null, consentSource: lead.consentSource, dnc: lead.dnc, status: lead.status,
               score: lead.score, scoreLabel: lead.scoreLabel, assignedToId: lead.assignedToId, assignedToName: lead.assignedTo?.name ?? null,
               createdAt: lead.createdAt.toISOString(),
             }}
@@ -97,17 +122,19 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
           </div>
         </div>
 
-        <div className="order-3 space-y-5 lg:order-none lg:col-start-1 lg:row-span-2 lg:row-start-1 xl:col-start-2">
-          <DetailLogCall leadId={lead.id} status={lead.status} aiOn={aiOn} />
-          <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${lead.callAttempts} call ${lead.callAttempts === 1 ? "attempt" : "attempts"} · ${lead.sales.length} ${lead.sales.length === 1 ? "link" : "links"} sent`} />
+        <div className="max-lg:contents lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:space-y-5 xl:col-start-2">
+          <div className="order-2 min-w-0 lg:order-none">
+            <DetailLogCall leadId={lead.id} status={lead.status} aiOn={aiOn} />
+          </div>
+          <Card className="order-4 lg:order-none">
+            <CardHeader title={<span className="flex items-center gap-2"><History className="h-4 w-4 text-fg-muted" /> Timeline</span>} description={`${plural(callCount, "call")} logged · ${plural(lead.sales.length, "link")} sent`} />
             <CardBody><Timeline items={timeline} /></CardBody>
           </Card>
         </div>
 
-        <div className="order-2 space-y-5 lg:order-none lg:col-start-2 xl:col-start-3 xl:row-start-1">
+        <div className="order-3 min-w-0 space-y-5 lg:order-none lg:col-start-2 xl:col-start-3 xl:row-start-1">
           <SendLinkButton {...sendProps} defaultProductId={bestId} />
-          <CardSuggest leadId={lead.id} matches={matchView} aiOn={aiOn} send={sendProps} />
+          <CardSuggest leadId={lead.id} matches={matchView} aiOn={aiOn} send={sendProps} payoutShare={user.role === "AGENT" ? user.payoutShare : null} />
           <div className="xl:hidden">
             <ScoreCard leadId={lead.id} score={lead.score} label={lead.scoreLabel} reason={lead.scoreReason} aiOn={aiOn} />
           </div>

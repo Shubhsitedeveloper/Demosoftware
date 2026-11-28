@@ -65,3 +65,8 @@ export function monthLabel(key: string): string {
   const [y, m] = key.split("-").map(Number);
   return new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, 1)));
 }
+
+/** "1 lead", "3 leads". Pass `many` for irregular plurals. */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
+}

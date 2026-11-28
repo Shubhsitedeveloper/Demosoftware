@@ -1,13 +1,15 @@
 // GroMo Agency CRM — data model
-// String "enum" fields are validated in src/lib/constants.ts (SQLite has no native enums).
+// String "enum" fields are validated in src/lib/constants.ts.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider = "postgresql"
+  url       = env("DATABASE_URL")
+  // Direct (non-pooled) connection for schema changes. Neon on Vercel sets this automatically.
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 model User {
@@ -23,8 +25,6 @@ model User {
   leaderId      String?
   leader        User?     @relation("Team", fields: [leaderId], references: [id])
   members       User[]    @relation("Team")
-  failedLogins  Int       @default(0)
-  lockedUntil   DateTime?
   lastLoginAt   DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -48,8 +48,10 @@ model Session {
   ip        String?
   userAgent String?
   createdAt DateTime @default(now())
+  lastSeenAt DateTime @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model Lead {
@@ -76,6 +78,7 @@ model Lead {
   callAttempts   Int       @default(0)
   consent        Boolean   @default(false)
   consentAt      DateTime?
+  consentSource  String?   // how consent was collected (form, call, campaign name)
   dnc            Boolean   @default(false) // do-not-call
   createdById    String?
   createdAt      DateTime  @default(now())
@@ -85,8 +88,11 @@ model Lead {
   sales          Sale[]
 
   @@index([assignedToId, status])
+  @@index([assignedToId, nextFollowUpAt])
   @@index([nextFollowUpAt])
   @@index([status])
+  @@index([score])
+  @@index([createdAt])
 }
 
 model Activity {
@@ -102,6 +108,8 @@ model Activity {
 
   @@index([leadId, createdAt])
   @@index([userId, createdAt])
+  @@index([userId, type, createdAt])
+  @@index([type, createdAt])
 }
 
 model Product {
@@ -159,8 +167,13 @@ model Sale {
   decidedAt   DateTime?
   updatedAt   DateTime  @updatedAt
 
+  @@unique([leadId, productId])
   @@index([userId, status])
+  @@index([userId, sentAt])
+  @@index([sentAt])
   @@index([status, decidedAt])
+  @@index([reference])
+  @@index([productId])
 }
 
 model Target {
@@ -184,6 +197,10 @@ model Payout {
   note      String?
   paidAt    DateTime @default(now())
   paidById  String
+  requestKey String?  @unique // idempotency: one payout per dialog open
+  voidedAt  DateTime?
+  voidedById String?
+  voidReason String?
 
   @@index([userId, month])
 }
@@ -208,9 +225,26 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([userId])
+  @@index([action])
 }
 
 model Setting {
   key   String @id
   value String
+}
+
+/// Permanent do-not-call list. Hash only, survives lead deletion/purge.
+model Suppression {
+  phoneHash String   @id
+  reason    String?
+  createdAt DateTime @default(now())
+}
+
+/// DB-backed counters for login throttling (works across serverless instances).
+model Throttle {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
 }

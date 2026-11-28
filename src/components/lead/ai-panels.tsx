@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ChevronDown, CreditCard, Flame, Send, Sparkles, TriangleAlert } from "lucide-react";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge, ScoreBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/input";
 import { Progress } from "@/components/ui/misc";
-import { formatINR } from "@/lib/format";
+import { formatINR, plural } from "@/lib/format";
+import { computeAgentPayout } from "@/lib/sales-core";
+import { ObjectionHelp } from "./objection-help";
 import { aiPitchAction, aiScoreAction } from "./actions";
 import { SendLinkDialog, type SendLinkProps } from "./send-link-dialog";
 
@@ -29,6 +32,7 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
   const router = useRouter();
   const [pending, start] = useTransition();
   const [next, setNext] = useState<string | null>(null);
+  const nextRef = useRef<HTMLParagraphElement>(null);
   const reasons = (reason ?? "").split(" · ").filter(Boolean);
   return (
     <Card>
@@ -46,6 +50,7 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
                 const r = await aiScoreAction(leadId);
                 if (!r.ok) return void toast.error(r.error);
                 setNext(r.data.nextAction || null);
+                if (r.data.nextAction) requestAnimationFrame(() => nextRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
                 toast.success(r.data.ai ? "AI updated the score" : "Score recalculated");
                 router.refresh();
               })
@@ -60,24 +65,29 @@ export function ScoreCard({ leadId, score, label, reason, aiOn }: { leadId: stri
           <span className="tnum text-3xl font-semibold tracking-tight">{score ?? "—"}</span>
           <ScoreBadge label={label} />
         </div>
-        <Progress value={score ?? 0} max={100} tone={label === "HOT" ? "success" : label === "WARM" ? "warning" : "primary"} />
+        <Progress label="Lead score" value={score ?? 0} max={100} tone={label === "HOT" ? "success" : label === "WARM" ? "warning" : "primary"} />
         {reasons.length > 0 && (
           <ul className="mt-3 space-y-1.5 text-[13px] text-fg-muted">
             {reasons.map((r) => <li key={r} className="flex gap-2"><span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-fg-subtle" />{r}</li>)}
           </ul>
         )}
-        {next && <p className="mt-3 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-accent"><b>Next step:</b> {next}</p>}
+        {next && <p ref={nextRef} className="mt-3 scroll-mb-28 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-accent"><b>Next step:</b> {next}</p>}
       </CardBody>
     </Card>
   );
 }
 
-export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; matches: MatchView[]; aiOn: boolean; send: Omit<SendLinkProps, "open" | "onClose" | "defaultProductId"> }) {
+/**
+ * `payoutShare` is the viewer's own share % when the viewer is an agent: they then see
+ * "You earn ₹1,400 (70% of ₹2,000)". Managers (no share passed) see the full GroMo payout.
+ */
+export function CardSuggest({ leadId, matches, aiOn, send, payoutShare }: { leadId: string; matches: MatchView[]; aiOn: boolean; send: Omit<SendLinkProps, "open" | "onClose" | "defaultProductId">; payoutShare?: number | null }) {
   const [pending, start] = useTransition();
   const [lang, setLang] = useState("English");
   const [pitch, setPitch] = useState<{ bestCardId: string; why: string; pitch: string; caution: string | null; backupCardId: string | null; ai: boolean } | null>(null);
   const [showBlocked, setShowBlocked] = useState(false);
   const [sendFor, setSendFor] = useState<string | null>(null);
+  const pitchRef = useRef<HTMLDivElement>(null);
   const eligible = matches.filter((m) => m.eligible);
   const blocked = matches.filter((m) => !m.eligible);
   const top = pitch ? [...eligible].sort((a, b) => Number(b.id === pitch.bestCardId) - Number(a.id === pitch.bestCardId)).slice(0, 3) : eligible.slice(0, 3);
@@ -86,7 +96,7 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
     <Card>
       <CardHeader
         title={<span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-accent" /> Card suggestions</span>}
-        description="Ranked by eligibility and commission"
+        description={payoutShare != null ? "Ranked by approval chance and your earning" : "Ranked by approval chance and commission"}
       />
       <CardBody className="space-y-3">
         {eligible.length === 0 ? (
@@ -95,25 +105,20 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
           </p>
         ) : (
           <>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Language"
-                value={lang}
-                onChange={(e) => setLang(e.target.value)}
-                className="h-10 rounded-lg border border-border-strong bg-surface px-2 text-[13px]"
-              >
+            <div className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-center gap-2">
+              <Select aria-label="Pitch language" value={lang} onChange={(e) => setLang(e.target.value)}>
                 <option>English</option><option>Hinglish</option><option>Hindi</option>
-              </select>
+              </Select>
               <Button
-                size="sm"
                 variant="secondary"
-                className="flex-1"
+                className="w-full"
                 loading={pending}
                 onClick={() =>
                   start(async () => {
                     const r = await aiPitchAction(leadId, lang);
                     if (!r.ok) return void toast.error(r.error);
                     setPitch(r.data);
+                    requestAnimationFrame(() => pitchRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
                   })
                 }
               >
@@ -121,7 +126,7 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
               </Button>
             </div>
             {pitch && (
-              <div className="animate-in rounded-xl border border-accent/30 bg-accent-soft p-3 text-[13px]">
+              <div ref={pitchRef} aria-live="polite" className="animate-in scroll-mb-28 rounded-xl border border-accent/30 bg-accent-soft p-3 text-[13px]">
                 <p className="font-medium text-accent">Say this:</p>
                 <p className="mt-0.5 text-fg">&ldquo;{pitch.pitch}&rdquo;</p>
                 <p className="mt-2 text-fg-muted">{pitch.why}</p>
@@ -142,13 +147,22 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
                         {m.ltf ? <Badge tone="info">Lifetime free</Badge> : <Badge>Fee {formatINR(m.annualFee)}</Badge>}
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className="tnum text-sm font-semibold text-success">{formatINR(m.commission)}</p>
-                      <p className="tnum text-[11px] text-fg-subtle">Fit {m.fit}%</p>
+                    <div className="shrink-0 text-right">
+                      {payoutShare != null ? (
+                        <>
+                          <p className="tnum text-sm font-semibold text-success">You earn {formatINR(computeAgentPayout(m.commission, payoutShare))}</p>
+                          <p className="tnum text-[11px] text-fg-subtle">{payoutShare}% of {formatINR(m.commission)} · Fit {m.fit}%</p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="tnum text-sm font-semibold text-success">{formatINR(m.commission)}</p>
+                          <p className="tnum text-[11px] text-fg-subtle">GroMo payout · Fit {m.fit}%</p>
+                        </>
+                      )}
                     </div>
                   </div>
                   {m.reasons.length > 0 && <p className="mt-2 text-xs text-fg-muted">{m.reasons.join(" · ")}</p>}
-                  <Button size="sm" variant="outline" className="mt-2.5 w-full" onClick={() => setSendFor(m.id)} disabled={send.dnc}>
+                  <Button variant="outline" className="mt-2.5 w-full" onClick={() => setSendFor(m.id)} disabled={send.dnc}>
                     <Send className="h-3.5 w-3.5" /> Send this link
                   </Button>
                 </li>
@@ -158,21 +172,22 @@ export function CardSuggest({ leadId, matches, aiOn, send }: { leadId: string; m
         )}
         {blocked.length > 0 && (
           <div>
-            <button type="button" onClick={() => setShowBlocked(!showBlocked)} className="flex cursor-pointer items-center gap-1 text-[13px] text-fg-muted hover:text-fg" aria-expanded={showBlocked}>
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showBlocked ? "rotate-180" : ""}`} /> {blocked.length} {blocked.length === 1 ? "card" : "cards"} not eligible
+            <button type="button" onClick={() => setShowBlocked(!showBlocked)} className="flex min-h-11 cursor-pointer items-center gap-1 text-[13px] text-fg-muted hover:text-fg md:min-h-9" aria-expanded={showBlocked}>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showBlocked ? "rotate-180" : ""}`} aria-hidden /> {plural(blocked.length, "card")} not eligible
             </button>
             {showBlocked && (
               <ul className="mt-2 space-y-1.5 text-xs">
                 {blocked.map((m) => (
-                  <li key={m.id} className="flex justify-between gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5">
-                    <span className="truncate font-medium text-fg-muted">{m.bank} {m.name}</span>
-                    <span className="shrink-0 text-danger">{m.blockers[0]}</span>
+                  <li key={m.id} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 rounded-lg bg-surface-2 px-2.5 py-1.5">
+                    <span className="min-w-0 truncate font-medium text-fg-muted">{m.bank} {m.name}</span>
+                    <span className="text-danger">{m.blockers[0]}</span>
                   </li>
                 ))}
               </ul>
             )}
           </div>
         )}
+        <ObjectionHelp aiOn={aiOn} productId={(pitch ? pitch.bestCardId : top[0]?.id) ?? null} cardLabel={top[0] ? `${top[0].bank} ${top[0].name}` : null} className="w-full" />
       </CardBody>
       <SendLinkDialog {...send} open={!!sendFor} defaultProductId={sendFor ?? undefined} onClose={() => setSendFor(null)} />
     </Card>

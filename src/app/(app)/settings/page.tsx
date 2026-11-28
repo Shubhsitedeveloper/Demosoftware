@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { EyeOff, FileLock2, KeyRound, Lock, ShieldCheck, UserRound, Building2, MessageSquareText, Database, Monitor } from "lucide-react";
+import { EyeOff, FileLock2, KeyRound, Lock, ShieldCheck, UserRound, Building2, MessageSquareText, Database, Monitor, UserX } from "lucide-react";
 import { requireUser, SESSION_COOKIE } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { sha256 } from "@/lib/crypto";
@@ -7,7 +7,7 @@ import { getSetting } from "@/lib/settings";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/misc";
 import { ROLE_LABEL } from "@/lib/constants";
-import { ProfileForm, PasswordForm, SessionsCard, AgencyForm, TemplatesManager, PurgeForm } from "./settings-client";
+import { ProfileForm, PasswordForm, SessionsCard, AgencyForm, TemplatesManager, PurgeForm, EraseCustomer } from "./settings-client";
 
 export const metadata = { title: "Settings" };
 
@@ -44,14 +44,14 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" description={`${me.email} · ${ROLE_LABEL[user.role]}`} />
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Section icon={UserRound} title="Profile" description="Your name and phone number">
           <ProfileForm name={me.name} phone={me.phone ?? ""} />
         </Section>
         <Section icon={KeyRound} title="Change password" description="Changing it signs you out on all other devices">
           <PasswordForm />
         </Section>
-        <div className="lg:col-span-2">
+        <div className="min-w-0 lg:col-span-2">
           <Section icon={Monitor} title="Active devices" description="Devices where you are signed in">
             <SessionsCard
               sessions={sessions.map((s) => ({
@@ -79,20 +79,21 @@ export default async function SettingsPage() {
                 <li className="flex gap-3"><FileLock2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>Encrypted phone numbers.</b> Every number is stored encrypted with AES-256-GCM. Duplicate checks use a keyed hash, not the real number.</span></li>
                 <li className="flex gap-3"><EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>Masking.</b> Agents and team leaders see only the last 4 digits. The number is used only through the Call or WhatsApp button, and each use is recorded.</span></li>
                 <li className="flex gap-3"><Lock className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>Admin-only export.</b> Only an admin can download data, and every export is written to the audit log.</span></li>
-                <li className="flex gap-3"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>No private data goes to the AI.</b> The AI receives only details such as income, CIBIL and city. Names, phone numbers, PAN and Aadhaar are never sent.</span></li>
-                <li className="flex gap-3"><Database className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>DPDP Act.</b> Consent is recorded for every lead. Delete data you no longer need with the retention tool below.</span></li>
+                <li className="flex gap-3"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>No private data goes to the AI.</b> The AI receives only details such as income, CIBIL and city. Phone numbers, PAN, Aadhaar, emails and customer names are removed from typed text before anything is sent.</span></li>
+                <li className="flex gap-3"><Database className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden /><span><b>DPDP Act.</b> A lead can be called or messaged only when consent is on record. Do-Not-Call numbers stay blocked for good, even after their data is deleted. Use the tools below to delete old data or to erase one customer on request.</span></li>
               </ul>
             </Section>
-            <div className="lg:col-span-2">
+            <div className="min-w-0 lg:col-span-2">
               <Section icon={MessageSquareText} title="WhatsApp templates" description="Agents use these when sending a GroMo link">
                 <TemplatesManager templates={admin[3].map((t) => ({ id: t.id, name: t.name, body: t.body }))} />
               </Section>
             </div>
-            <div className="lg:col-span-2">
-              <Section icon={Database} title="Data retention" description="Permanently delete old Not Interested and Rejected leads">
-                <PurgeForm />
-              </Section>
-            </div>
+            <Section icon={Database} title="Data retention" description="Permanently delete old Not Interested and Rejected leads">
+              <PurgeForm />
+            </Section>
+            <Section icon={UserX} title="Erase one customer" description="For a customer who asks for their data to be deleted">
+              <EraseCustomer />
+            </Section>
           </>
         )}
       </div>

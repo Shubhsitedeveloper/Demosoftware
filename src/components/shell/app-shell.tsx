@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Menu, X, LogOut, Moon, Sun, CreditCard, LayoutGrid, Circle, LayoutDashboard, PhoneCall, Users, AlarmClock,
+  Menu, X, LogOut, Search, Moon, Sun, CreditCard, LayoutGrid, Circle, LayoutDashboard, PhoneCall, Users, AlarmClock,
   BadgeIndianRupee, Wallet, Trophy, Sparkles, UserCog, ShieldCheck, Settings, type LucideIcon,
 } from "lucide-react";
 import { NAV } from "./nav";
+import { GlobalSearch } from "./global-search";
+import { FollowupReminder } from "./followup-reminder";
 import type { Role } from "@/lib/constants";
 import { ROLE_LABEL } from "@/lib/constants";
 import { Avatar } from "@/components/ui/misc";
@@ -40,15 +42,25 @@ function ThemeToggle() {
       className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg"
       aria-label={dark ? "Light mode" : "Dark mode"}
     >
-      {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+      {dark ? <Sun className="h-4 w-4" aria-hidden /> : <Moon className="h-4 w-4" aria-hidden />}
     </button>
   );
 }
 
-export function AppShell({ user, agency, children, followupsDue }: Props) {
+export function AppShell({ user, agency, children, followupsDue: initialDue }: Props) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(false), [pathname]);
+  const [searching, setSearching] = useState(false);
+  // Kept live by the reminder, so the menu badge is right without a page reload.
+  const [followupsDue, setFollowupsDue] = useState(initialDue);
+  const onCount = useCallback((n: number) => setFollowupsDue(n), []);
+  useEffect(() => { setOpen(false); setSearching(false); }, [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
   const sections = NAV.map((s) => ({ ...s, items: s.items.filter((i) => !i.roles || i.roles.includes(user.role)) })).filter((s) => s.items.length);
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
   const mobileItems = NAV.flatMap((s) => s.items).filter((i) => i.mobile);
@@ -64,6 +76,9 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
           <p className="text-[11px] text-fg-subtle">GroMo Sales CRM</p>
         </div>
       </div>
+      <div className="hidden px-3 pb-2 lg:block">
+        <GlobalSearch shortcut />
+      </div>
       <div className="flex-1 space-y-5 overflow-y-auto px-3 py-2">
         {sections.map((s) => (
           <div key={s.section}>
@@ -73,6 +88,7 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
                 <li key={i.href}>
                   <Link
                     href={i.href}
+                    prefetch={false}
                     aria-current={isActive(i.href) ? "page" : undefined}
                     className={cn(
                       "group flex h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors lg:h-9",
@@ -82,7 +98,7 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
                     <Icon name={i.icon} className="h-4 w-4" />
                     <span className="flex-1">{i.label}</span>
                     {i.href === "/followups" && followupsDue > 0 && (
-                      <span className="tnum rounded-full bg-danger px-1.5 text-[11px] font-semibold text-white">{followupsDue}</span>
+                      <span className="tnum rounded-full bg-danger-solid px-1.5 text-[11px] font-semibold text-on-solid">{followupsDue}<span className="sr-only"> due</span></span>
                     )}
                   </Link>
                 </li>
@@ -101,7 +117,7 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
           <ThemeToggle />
           <form action={logoutAction}>
             <button className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg text-fg-muted hover:bg-danger-soft hover:text-danger" aria-label="Sign out">
-              <LogOut className="h-4 w-4" />
+              <LogOut className="h-4 w-4" aria-hidden />
             </button>
           </form>
         </div>
@@ -111,35 +127,70 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
 
   return (
     <div className="min-h-dvh">
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[60] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-on-primary">Skip to content</a>
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-border bg-surface lg:block">{sidebar}</aside>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-surface/90 px-4 backdrop-blur lg:hidden">
-        <div className="flex items-center gap-2">
-          <span className="grid h-7 w-7 place-items-center rounded-lg bg-primary text-on-primary">
-            <CreditCard className="h-3.5 w-3.5" aria-hidden />
-          </span>
-          <span className="text-sm font-semibold">{agency}</span>
-        </div>
-        <button onClick={() => setOpen(true)} className="grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Open menu">
-          <Menu className="h-5 w-5" />
-        </button>
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-surface/90 px-4 backdrop-blur lg:hidden">
+        {searching ? (
+          <>
+            <GlobalSearch id="global-search-mobile" className="min-w-0 flex-1" autoFocus onDone={() => setSearching(false)} />
+            <button type="button" onClick={() => setSearching(false)} className="grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Close search">
+              <X className="h-5 w-5" aria-hidden />
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary text-on-primary">
+                <CreditCard className="h-3.5 w-3.5" aria-hidden />
+              </span>
+              <span className="truncate text-sm font-semibold">{agency}</span>
+            </div>
+            <div className="flex shrink-0 items-center">
+              <button type="button" onClick={() => setSearching(true)} className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Search leads">
+                <Search className="h-5 w-5" aria-hidden />
+              </button>
+              <button type="button" onClick={() => setOpen(true)} className="grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Open menu">
+                <Menu className="h-5 w-5" aria-hidden />
+              </button>
+            </div>
+          </>
+        )}
       </header>
 
       {open && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
-          <button className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" aria-label="Close menu" onClick={() => setOpen(false)} />
+        <div
+          className="fixed inset-0 z-50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") return setOpen(false);
+            if (e.key !== "Tab") return;
+            // Keep keyboard focus inside the menu while it is open.
+            const items = [...e.currentTarget.querySelectorAll<HTMLElement>("a[href], button:not([tabindex='-1']), input")].filter((el) => el.offsetParent !== null);
+            if (!items.length) return;
+            const first = items[0], last = items[items.length - 1];
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+          }}
+        >
+          <button type="button" tabIndex={-1} className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" aria-label="Close menu" onClick={() => setOpen(false)} />
           <div className="animate-in absolute inset-y-0 right-0 w-[82%] max-w-xs border-l border-border bg-surface shadow-pop">
-            <button onClick={() => setOpen(false)} className="absolute top-3 right-3 z-10 grid h-10 w-10 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Close">
-              <X className="h-5 w-5" />
+            <button type="button" autoFocus onClick={() => setOpen(false)} className="absolute top-3 right-3 z-10 grid h-11 w-11 cursor-pointer place-items-center rounded-lg hover:bg-surface-2" aria-label="Close menu">
+              <X className="h-5 w-5" aria-hidden />
             </button>
             {sidebar}
           </div>
         </div>
       )}
 
-      <main className="lg:pl-64">
-        <div className="mx-auto max-w-7xl px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">{children}</div>
+      <main id="main" className="lg:pl-64">
+        <div className="mx-auto max-w-7xl px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">
+          <FollowupReminder initialDue={initialDue} onCount={onCount} />
+          {children}
+        </div>
       </main>
 
       {/* Mobile bottom nav */}
@@ -147,17 +198,17 @@ export function AppShell({ user, agency, children, followupsDue }: Props) {
         <ul className="grid grid-cols-5">
           {mobileItems.slice(0, 4).map((i) => (
             <li key={i.href}>
-              <Link href={i.href} className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px]", isActive(i.href) ? "font-medium text-primary" : "text-fg-subtle")}>
+              <Link href={i.href} aria-current={isActive(i.href) ? "page" : undefined} className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[11px]", isActive(i.href) ? "font-medium text-primary" : "text-fg-muted")}>
                 <Icon name={i.icon} className="h-5 w-5" />
                 {i.label}
                 {i.href === "/followups" && followupsDue > 0 && (
-                  <span className="tnum absolute top-2 right-[calc(50%-18px)] rounded-full bg-danger px-1 text-[10px] font-semibold text-white">{followupsDue}</span>
+                  <span className="tnum absolute top-2 right-[calc(50%-18px)] rounded-full bg-danger-solid px-1 text-[10px] font-semibold text-on-solid">{followupsDue > 99 ? "99+" : followupsDue}<span className="sr-only"> due</span></span>
                 )}
               </Link>
             </li>
           ))}
           <li>
-            <button onClick={() => setOpen(true)} className="flex h-16 w-full cursor-pointer flex-col items-center justify-center gap-1 text-[11px] text-fg-subtle">
+            <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" className="flex h-16 w-full cursor-pointer flex-col items-center justify-center gap-1 text-[11px] text-fg-muted">
               <LayoutGrid className="h-5 w-5" aria-hidden />
               More
             </button>

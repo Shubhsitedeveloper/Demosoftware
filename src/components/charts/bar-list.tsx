@@ -21,7 +21,7 @@ export function BarList({
               <span className="truncate text-fg">{i.name}</span>
               <span className="tnum shrink-0 font-medium text-fg">
                 {format(i.value)}
-                {i.sub && <span className="ml-1.5 font-normal text-fg-subtle">{i.sub}</span>}
+                {i.sub && <span className="ml-1.5 font-normal text-fg-muted">{i.sub}</span>}
               </span>
             </div>
             <div className="h-2 w-full rounded-full bg-surface-2">
@@ -30,7 +30,7 @@ export function BarList({
           </li>
         ))}
       </ul>
-      {sub && <p className="mt-3 text-xs text-fg-subtle">{sub}</p>}
+      {sub && <p className="mt-3 text-xs text-fg-muted">{sub}</p>}
     </div>
   );
 }

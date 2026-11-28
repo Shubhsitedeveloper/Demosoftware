@@ -87,3 +87,9 @@ export type Tone = "neutral" | "info" | "accent" | "warning" | "success" | "dang
 
 export const SCORE_LABELS = ["HOT", "WARM", "COLD"] as const;
 export type ScoreLabel = (typeof SCORE_LABELS)[number];
+
+/** Lead is finished: never shown in the calling queue or follow-ups. */
+export const CLOSED_LEAD_STATUSES: LeadStatus[] = ["APPROVED", "REJECTED", "NOT_INTERESTED"];
+/** Statuses a person may set by hand. The rest are derived from the lead's sales. */
+export const MANUAL_LEAD_STATUSES: LeadStatus[] = ["NEW", "CALLED", "INTERESTED", "NOT_INTERESTED"];
+export const isManualLeadStatus = (s: string): s is LeadStatus => (MANUAL_LEAD_STATUSES as string[]).includes(s);

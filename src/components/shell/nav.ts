@@ -32,6 +32,11 @@ export const NAV: { section: string; items: NavItem[] }[] = [
     items: [
       { href: "/team", label: "Team", icon: "UserCog", roles: ["ADMIN", "TEAM_LEADER"] },
       { href: "/audit", label: "Audit log", icon: "ShieldCheck", roles: ["ADMIN"] },
+    ],
+  },
+  {
+    section: "Account",
+    items: [
       { href: "/settings", label: "Settings", icon: "Settings" },
     ],
   },
