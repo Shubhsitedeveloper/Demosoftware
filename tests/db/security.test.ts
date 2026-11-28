@@ -59,8 +59,9 @@ describe("admin rights need Confirm it's you", () => {
 
     const alerts = await securityAlertsFor(second.id, null);
     expect(alerts.some((a) => a.sentence.includes(created.name) && a.sentence.includes("as Admin"))).toBe(true);
-    // Not shown to the admin who did it (they just confirmed it was them).
-    expect((await securityAlertsFor(owner.id, null)).some((a) => a.sentence.includes(created.name))).toBe(false);
+    // Not shown back to the session that did it (it just confirmed it was them).
+    const mySession = (await getCurrentUser())!.sessionId;
+    expect((await securityAlertsFor(owner.id, null, mySession)).some((a) => a.sentence.includes(created.name))).toBe(false);
     // Dismissed alerts are not shown again.
     expect(await securityAlertsFor(second.id, new Date(Date.now() + 1000))).toEqual([]);
   });
@@ -101,7 +102,7 @@ describe("turning on two-step sign-in", () => {
   it("needs the account password, so a stolen session cannot enrol its own phone", async () => {
     const owner = await admin();
     await signInAs(owner.id);
-    const setup = await startTwoStepSetupAction();
+    const setup = await startTwoStepSetupAction({ password: PW });
     if (!setup.ok) throw new Error(setup.error);
     const code = totp(base32Decode(setup.data.secret), Date.now());
     expect(await confirmTwoStepAction({ password: "", code })).toEqual({ ok: false, error: "Enter your password to turn on two-step sign-in" });
@@ -117,7 +118,7 @@ describe("turning on two-step sign-in", () => {
 
   it("writes wrong passwords and codes to the audit log (first and limit-crossing only)", async () => {
     const owner = await admin();
-    const { secret } = await beginSetup(owner.id);
+    const { secret } = await beginSetup(owner.id, PW);
     await expect(confirmSetup(owner.id, "wrong-pass-1", "000000")).rejects.toThrow("Your password is incorrect");
     await expect(confirmSetup(owner.id, PW, "abcdef")).rejects.toThrow("That code is not right");
     await expect(confirmSetup(owner.id, PW, "abcdef")).rejects.toThrow("That code is not right");
@@ -183,7 +184,7 @@ describe("two-step sign-in required for admins", () => {
     expect(await getCurrentUser()).toBeNull();
     await expect(actionUser(["ADMIN"])).rejects.toThrow(/Two-step sign-in is now required/);
 
-    const setup = await startTwoStepSetupAction();
+    const setup = await startTwoStepSetupAction({ password: PW });
     if (!setup.ok) throw new Error(setup.error);
     const on = await confirmTwoStepAction({ password: PW, code: totp(base32Decode(setup.data.secret), Date.now()) });
     expect(on.ok).toBe(true);
@@ -192,7 +193,7 @@ describe("two-step sign-in required for admins", () => {
 
   it("an admin who turns it off (for a new phone) is asked to set it up again straight away", async () => {
     const owner = await admin();
-    const { secret } = await beginSetup(owner.id);
+    const { secret } = await beginSetup(owner.id, PW);
     const key = base32Decode(secret);
     await confirmSetup(owner.id, PW, totp(key, Date.now()));
     await db.user.update({ where: { id: owner.id }, data: { totpLastStep: null } });

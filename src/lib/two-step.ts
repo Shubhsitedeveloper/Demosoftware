@@ -6,7 +6,16 @@ import { blindIndex, decrypt, encrypt, randomToken, sha256 } from "./crypto";
 import { currentSessionHash, markSessionConfirmed, secureCookie } from "./auth";
 import { audit } from "./audit";
 import { failureAudit, minutesText } from "./attempts";
-import { challengeCookieName, HOST_CHALLENGE_COOKIE, LEGACY_CHALLENGE_COOKIE, readChallengeToken as readToken, safeNextPath } from "./session-core";
+import {
+  challengeCookieName,
+  HOST_CHALLENGE_COOKIE,
+  LEGACY_CHALLENGE_COOKIE,
+  readChallengeToken as readToken,
+  safeNextPath,
+  TWO_STEP_MAX_POSTPONES,
+  TWO_STEP_POSTPONE_MS,
+  twoStepDeadline,
+} from "./session-core";
 import { throttleClear, throttleTake } from "./throttle";
 import { clearTwoStepWith } from "./two-step-reset";
 import { qrPath } from "./qr";
@@ -165,10 +174,20 @@ export type TwoStepSetup = {
   qr: { size: number; path: string };
 };
 
-/** Step 1: a new secret, kept aside (encrypted) until the user proves their app shows the right code. */
-export async function beginSetup(userId: string): Promise<TwoStepSetup> {
-  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, totpEnabledAt: true } });
+/**
+ * Step 1: the account password first, then a new secret, kept aside (encrypted) until the user
+ * proves their app shows the right code. Asking for the password here (and again, with the code, in
+ * step 2) means the last thing typed is the code, before it changes, and a wrong password shows up
+ * before the user has added anything to their phone.
+ */
+export async function beginSetup(userId: string, password: string): Promise<TwoStepSetup> {
+  if (!password) throw new Error("Enter your password to turn on two-step sign-in");
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true, totpEnabledAt: true, passwordHash: true } });
   if (u.totpEnabledAt) throw new Error("Two-step sign-in is already on");
+  const key = `totpsetup:${userId}`;
+  const fail = await takeAttempt(key, userId, "user.two_step_setup_failed");
+  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) return fail("Your password is incorrect", "password");
+  await throttleClear(key);
   const secret = generateTotpSecret();
   await db.user.update({ where: { id: userId }, data: { totpPendingEnc: encrypt(secret) } });
   const uri = otpauthUri(ISSUER, u.email, secret);
@@ -222,6 +241,7 @@ export async function confirmSetup(userId: string, password: string, code: strin
         totpEnabledAt: new Date(),
         totpLastStep: step,
         twoStepDueAt: null,
+        twoStepPostpones: 0,
         recoveryCodes: codes.map((c) => recoveryHash(normalizeRecoveryCode(c))),
       },
     }),
@@ -282,8 +302,41 @@ export async function confirmIdentity(userId: string, input: { password: string;
 
 /**
  * Removes two-step sign-in (also used by an admin for a colleague who lost their phone and
- * codes, with `signOut`). Shared with scripts/disable-two-step.ts.
+ * codes, with `signOut`). Shared with scripts/disable-two-step.ts. `dueAt: new Date()` makes an
+ * admin set it up again at the next sign-in instead of getting a new password-only week.
  */
-export async function clearTwoStep(userId: string, opts: { signOut?: boolean } = {}): Promise<void> {
+export async function clearTwoStep(userId: string, opts: { signOut?: boolean; dueAt?: Date } = {}): Promise<void> {
   await clearTwoStepWith(db, userId, opts);
 }
+
+export type PostponeResult = { until: Date; left: number };
+
+/**
+ * "Remind me tomorrow" on the required setup page: opens the app for 24 more hours, at most
+ * TWO_STEP_MAX_POSTPONES times until two-step sign-in is turned on. It needs the account password,
+ * so a stolen cookie alone cannot reopen the app, and the count is taken in one statement, so
+ * parallel presses cannot get more than the limit. Only while the deadline has passed (or is
+ * within the next day), so it cannot be used to push a far deadline further away.
+ */
+export async function postponeTwoStep(userId: string, password: string): Promise<PostponeResult> {
+  if (!password) throw new Error("Enter your password to continue");
+  const key = `totppostpone:${userId}`;
+  const fail = await takeAttempt(key, userId, "user.two_step_postpone_failed");
+  const u = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true, role: true, totpEnabledAt: true, twoStepDueAt: true, createdAt: true } });
+  if (!(await bcrypt.compare(password, u.passwordHash).catch(() => false))) return fail("Your password is incorrect", "password");
+  await throttleClear(key);
+  const deadline = twoStepDeadline(u);
+  if (!deadline) throw new Error("Two-step sign-in is not needed for this account right now");
+  const now = Date.now();
+  if (deadline.getTime() > now + TWO_STEP_POSTPONE_MS) throw new Error("You can postpone only once the deadline has come");
+  const until = new Date(now + TWO_STEP_POSTPONE_MS);
+  const res = await db.user.updateMany({
+    where: { id: userId, totpEnabledAt: null, twoStepPostpones: { lt: TWO_STEP_MAX_POSTPONES } },
+    data: { twoStepDueAt: until, twoStepPostpones: { increment: 1 } },
+  });
+  if (res.count !== 1) throw new Error(POSTPONES_USED);
+  const after = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { twoStepPostpones: true } });
+  return { until, left: Math.max(0, TWO_STEP_MAX_POSTPONES - after.twoStepPostpones) };
+}
+
+export const POSTPONES_USED = `You have already postponed this ${TWO_STEP_MAX_POSTPONES} times. Please turn on two-step sign-in now. It takes about 2 minutes.`;

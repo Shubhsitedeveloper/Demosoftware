@@ -29,16 +29,19 @@ type Share = number | null;
 const earnText = (commission: number, share: Share) =>
   share === null ? `Commission ${formatINR(commission)}` : `You earn ${formatINR(computeAgentPayout(commission, share))}`;
 
-export function CardsView({ cards, myLinks, isAdmin, share }: { cards: CardItem[]; myLinks: Record<string, string>; isAdmin: boolean; share: Share }) {
+export function CardsView({ cards, myLinks, isAdmin, share, needLinks = false }: { cards: CardItem[]; myLinks: Record<string, string>; isAdmin: boolean; share: Share; needLinks?: boolean }) {
   const [q, setQ] = useState("");
   const [bank, setBank] = useState("");
   const [ltfOnly, setLtfOnly] = useState(false);
+  // Agents: "Without my link" narrows the catalog to the cards still to do (on from the dashboard's "Add my links").
+  const [missingOnly, setMissingOnly] = useState(needLinks && !isAdmin);
   const [editing, setEditing] = useState<CardItem | "new" | null>(null);
   const banks = useMemo(() => [...new Set(cards.map((c) => c.bank))].sort(), [cards]);
   const list = cards.filter(
     (c) =>
       (!bank || c.bank === bank) &&
       (!ltfOnly || c.ltf) &&
+      (!missingOnly || (c.active && !myLinks[c.id])) &&
       (!q || `${c.bank} ${c.name} ${c.highlights}`.toLowerCase().includes(q.toLowerCase())),
   );
 
@@ -54,6 +57,18 @@ export function CardsView({ cards, myLinks, isAdmin, share }: { cards: CardItem[
             <span className="font-medium">Save your own GroMo links.</span>{" "}
             {missing.length === 1 ? "1 card does" : `${missing.length} cards do`} not have your personal link yet
             {noLinkAtAll > 0 ? `, and ${noLinkAtAll} cannot be shared at all until you add one` : ""}. Copy each share link from the GroMo app and paste it under the card below, so every sale is credited to you.
+            {!missingOnly && (
+              <>
+                {" "}
+                <a
+                  href="#catalog"
+                  onClick={() => setMissingOnly(true)}
+                  className="font-medium text-primary underline underline-offset-2"
+                >
+                  Show only these cards
+                </a>
+              </>
+            )}
           </p>
         </div>
       )}
@@ -64,7 +79,7 @@ export function CardsView({ cards, myLinks, isAdmin, share }: { cards: CardItem[
           <h2 id="catalog" className="text-[15px] font-semibold">Card catalog <span className="tnum font-normal text-fg-muted">({list.length})</span></h2>
           {isAdmin && <Button size="md" onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> Add card</Button>}
         </div>
-        <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_200px_auto]">
+        <div className={cn("mb-4 grid grid-cols-1 gap-2", isAdmin ? "sm:grid-cols-[1fr_200px_auto]" : "sm:grid-cols-[1fr_200px_auto_auto]")}>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-fg-subtle" aria-hidden />
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by card, bank or benefit" className="pl-9" aria-label="Search cards" />
@@ -77,9 +92,21 @@ export function CardsView({ cards, myLinks, isAdmin, share }: { cards: CardItem[
             <input type="checkbox" checked={ltfOnly} onChange={(e) => setLtfOnly(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
             Lifetime free only
           </label>
+          {!isAdmin && (
+            <label className="flex h-11 cursor-pointer items-center gap-2 md:h-10 rounded-xl border border-border-strong bg-surface px-3 text-sm">
+              <input type="checkbox" checked={missingOnly} onChange={(e) => setMissingOnly(e.target.checked)} className="h-4 w-4 accent-[var(--primary)]" />
+              Without my link{missing.length > 0 && <span className="tnum text-fg-muted">({missing.length})</span>}
+            </label>
+          )}
         </div>
         {list.length === 0 ? (
-          <Card><EmptyState icon={CreditCard} title="No cards found" description="Try changing the filters." /></Card>
+          <Card>
+            {missingOnly && missing.length === 0 ? (
+              <EmptyState icon={Check} title="Every card has your link" description="Each sale you send is credited to you." />
+            ) : (
+              <EmptyState icon={CreditCard} title="No cards found" description="Try changing the filters." />
+            )}
+          </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {list.map((c) => (

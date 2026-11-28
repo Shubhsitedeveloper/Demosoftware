@@ -10,11 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/misc";
 import { renderTemplate } from "@/lib/templates";
-import { formatDate, plural, relativeTime } from "@/lib/format";
+import { plural, relativeTime } from "@/lib/format";
 import {
   changePasswordAction,
   deleteTemplateAction,
   logoutOtherSessionsAction,
+  signOutDeviceAction,
   eraseLeadAction,
   findCustomerAction,
   purgeLeadsAction,
@@ -61,45 +62,78 @@ export function PasswordForm() {
   );
 }
 
-type SessionRow = { id: string; current: boolean; ip: string | null; userAgent: string | null; createdAt: string; expiresAt: string };
+const SESSIONS_SHOWN = 5;
 
-function deviceName(ua: string | null) {
-  if (!ua) return "Unknown device";
-  const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Windows/i.test(ua) ? "Windows" : /Mac OS/i.test(ua) ? "Mac" : /Linux/i.test(ua) ? "Linux" : "Device";
-  const br = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Browser";
-  return `${br} · ${os}`;
-}
+type SessionRow = { id: string; current: boolean; device: string; mobile: boolean; ip: string | null; createdAt: string; lastSeenAt: string };
 
+/**
+ * "Signed-in devices": every browser where this account is signed in, with its approximate IP,
+ * so the owner can spot one that isn't theirs and sign it out on its own.
+ */
 export function SessionsCard({ sessions }: { sessions: SessionRow[] }) {
   const [pending, start] = useTransition();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [ask, setAsk] = useState<SessionRow | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const others = sessions.filter((s) => !s.current).length;
+  // Current device first, then the most recently used. Long lists stay short until asked.
+  const ordered = [...sessions].sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt));
+  const visible = showAll ? ordered : ordered.slice(0, SESSIONS_SHOWN);
+  const hidden = ordered.length - visible.length;
   return (
     <div className="space-y-3">
       <ul className="divide-y divide-border rounded-xl border border-border">
-        {sessions.map((s) => {
-          const mobile = /Android|iPhone|iPad/i.test(s.userAgent ?? "");
-          const Icon = mobile ? Smartphone : Monitor;
+        {visible.map((s) => {
+          const Icon = s.mobile ? Smartphone : Monitor;
           return (
-            <li key={s.id} className="flex items-center gap-3 px-4 py-3">
+            <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-muted"><Icon className="h-4 w-4" aria-hidden /></span>
               <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{deviceName(s.userAgent)} {s.current && <Badge tone="success">This device</Badge>}</p>
-                <p suppressHydrationWarning className="truncate text-xs text-fg-subtle">IP {s.ip ?? "—"} · Signed in {relativeTime(s.createdAt)} · Expires {formatDate(s.expiresAt)}</p>
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{s.device} {s.current && <Badge tone="success">This device</Badge>}</p>
+                <p suppressHydrationWarning className="text-xs text-fg-subtle">
+                  {s.ip ? `Near IP ${s.ip}` : "IP not known"} · Signed in {relativeTime(s.createdAt)} · Last used {relativeTime(s.lastSeenAt)}
+                </p>
               </div>
+              {!s.current && (
+                <Button variant="outline" size="sm" loading={pending && busy === s.id} onClick={() => setAsk(s)} aria-label={`Sign out ${s.device}`}>
+                  <LogOut className="h-3.5 w-3.5" aria-hidden /> Sign out
+                </Button>
+              )}
             </li>
           );
         })}
       </ul>
+      {hidden > 0 && (
+        <Button variant="ghost" className="w-full" onClick={() => setShowAll(true)}>
+          Show {hidden} more {hidden === 1 ? "device" : "devices"}
+        </Button>
+      )}
+      <p className="text-[13px] text-fg-muted">Don&apos;t recognise a device? Sign it out, then change your password.</p>
       <div className="flex justify-end">
         <Button
           variant="outline"
           disabled={others === 0}
-          loading={pending}
-          onClick={() => start(async () => void notify(await logoutOtherSessionsAction()))}
+          loading={pending && busy === "all"}
+          onClick={() => { setBusy("all"); start(async () => void notify(await logoutOtherSessionsAction())); }}
         >
-          <LogOut className="h-4 w-4" /> Sign out {others} other {others === 1 ? "device" : "devices"}
+          <LogOut className="h-4 w-4" aria-hidden /> Sign out {others} other {others === 1 ? "device" : "devices"}
         </Button>
       </div>
+      {ask && (
+        <ConfirmDialog
+          open
+          title="Sign out this device?"
+          description={`${ask.device}${ask.ip ? `, near IP ${ask.ip}` : ""} will need the password again to get in.`}
+          confirmLabel="Sign out"
+          onClose={() => setAsk(null)}
+          onConfirm={() => {
+            const row = ask;
+            setAsk(null);
+            setBusy(row.id);
+            start(async () => void notify(await signOutDeviceAction(row.id)));
+          }}
+        />
+      )}
     </div>
   );
 }

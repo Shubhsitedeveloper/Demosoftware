@@ -1,7 +1,7 @@
 import { ShieldCheck } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { twoStepStatus } from "@/lib/two-step";
-import { safeNextPath } from "@/lib/session-core";
+import { exportTarget, safeNextPath } from "@/lib/session-core";
 import { Card, CardBody } from "@/components/ui/card";
 import { ConfirmStep } from "./confirm-client";
 
@@ -12,8 +12,8 @@ export default async function ConfirmPage({ searchParams }: { searchParams: Prom
   const user = await requireUser();
   const { next: raw } = await searchParams;
   const next = safeNextPath(raw, "/settings");
-  const exportLink = next.startsWith("/api/leads/export");
-  const back = exportLink ? `/leads${next.slice("/api/leads/export".length)}` : next;
+  const file = exportTarget(next);
+  const back = file?.back ?? next;
   const twoStep = await twoStepStatus(user.id);
   return (
     <div className="mx-auto w-full max-w-md py-6">
@@ -23,13 +23,13 @@ export default async function ConfirmPage({ searchParams }: { searchParams: Prom
           <div>
             <h1 className="text-xl font-semibold tracking-tight">Confirm it&apos;s you</h1>
             <p className="mt-1 text-sm text-fg-muted">
-              {exportLink
-                ? "The file has every customer's full phone number. Enter your password to download it."
+              {file
+                ? `The file has ${file.holds}. Enter your password to download it.`
                 : "Enter your password to continue."}{" "}
               You won&apos;t be asked again on this device for 10 minutes.
             </p>
           </div>
-          <ConfirmStep twoStep={twoStep.enabled} next={next} back={back} download={exportLink} />
+          <ConfirmStep twoStep={twoStep.enabled} next={next} back={back} download={!!file} backLabel={file?.backLabel ?? "Back"} />
         </CardBody>
       </Card>
     </div>

@@ -294,3 +294,81 @@ export async function targetsFor(ids: string[] | null, month: string) {
   const seen = new Set<string>();
   return rows.filter((t) => (seen.has(t.userId) ? false : (seen.add(t.userId), true)));
 }
+
+// ---- one rule for every write that reads or changes the ledger ----------------------------------------
+//
+// markPaid, the manual sale Update and the GroMo report import all decide money from the ledger above, so
+// they all run through ledgerTransaction:
+//  1. SERIALIZABLE isolation (PostgreSQL only detects conflicts between serializable transactions, so every
+//     one of them must be serializable, never just some), retried when PostgreSQL aborts it (40001/40P01);
+//  2. the agents whose money is involved are locked first (their User rows, FOR UPDATE, in id order, so two
+//     writers never deadlock, plus a no-op write to them): the second writer waits for the first to commit
+//     instead of racing it, is then failed once by PostgreSQL and retried, and reads the ledger as the first
+//     one left it;
+//  3. the ledger is read inside the transaction, through `tx`.
+
+/** Shown when another write held the agent's money for longer than LOCK_WAIT. */
+export const LEDGER_BUSY = "Another change to this agent's money is being saved right now (for example a GroMo report import). Try again in a minute.";
+export class LedgerBusy extends Error {
+  constructor() {
+    super(LEDGER_BUSY);
+  }
+}
+
+const LOCK_WAIT = "20s";
+
+/** PostgreSQL error code carried by a Prisma error (raw queries report it in meta.code or in the message). */
+function pgCode(e: unknown): string | null {
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
+    if (e.code === "P2034") return "40001";
+    const c = (e.meta as { code?: unknown } | undefined)?.code;
+    if (typeof c === "string") return c;
+  }
+  const m = e instanceof Error ? e.message.match(/\b(40001|40P01|55P03)\b/) : null;
+  return m ? m[1] : null;
+}
+
+/** A serializable transaction PostgreSQL aborted because a concurrent one won: running it again is safe. */
+export function isRetryableConflict(e: unknown): boolean {
+  const c = pgCode(e);
+  return c === "40001" || c === "40P01";
+}
+
+/** Locks the agents' User rows for the rest of the transaction (see the rule above). */
+export async function lockAgents(tx: Prisma.TransactionClient, userIds: string[]): Promise<void> {
+  const ids = [...new Set(userIds)].sort();
+  if (!ids.length) return;
+  await tx.$executeRawUnsafe(`SET LOCAL lock_timeout = '${LOCK_WAIT}'`);
+  await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR UPDATE`;
+  // A no-op write to the locked rows. A serializable transaction's snapshot is taken when its first statement
+  // starts, i.e. BEFORE it waited for the lock above, so it would read the ledger as it was before the writer it
+  // waited for. Because that writer also wrote these rows, PostgreSQL instead fails the waiter's lock with a
+  // serialization error (40001), and ledgerTransaction runs it again with a fresh snapshot that sees the change.
+  await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ANY(${ids}::text[])`;
+}
+
+/**
+ * Runs `fn` as one ledger write: serializable, the agents locked first, retried on a serialization
+ * failure. Errors thrown by `fn` itself pass through unchanged (and end the retries).
+ */
+export async function ledgerTransaction<T>(
+  agentIds: string[],
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  opts: { timeout?: number; tries?: number } = {},
+): Promise<T> {
+  const tries = opts.tries ?? 4;
+  for (let i = 1; ; i++) {
+    try {
+      return await db.$transaction(
+        async (tx) => {
+          await lockAgents(tx, agentIds);
+          return fn(tx);
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: opts.timeout ?? 45_000, maxWait: 10_000 },
+      );
+    } catch (e) {
+      if (pgCode(e) === "55P03") throw new LedgerBusy();
+      if (i >= tries || !isRetryableConflict(e)) throw e;
+    }
+  }
+}

@@ -235,3 +235,12 @@ export function appliedSharePercent(earning: number, agentPayout: number): numbe
 export function clawbackAmount(monthShare: number, monthPaid: number, saleShare: number): number {
   return Math.max(0, monthPaid - (monthShare - saleShare));
 }
+
+/**
+ * Whether a NEW sale (a new application) may be started for this customer and card. Not while one is still
+ * live (link sent, applied, or approved: the customer has the card); yes after every earlier application was
+ * rejected, which is a re-application. Report rows with their own reference are handled by createSaleFromRow.
+ */
+export function mayStartApplication(sales: { status: string }[]): boolean {
+  return sales.every((s) => s.status === "REJECTED");
+}

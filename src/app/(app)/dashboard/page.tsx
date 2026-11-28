@@ -13,7 +13,7 @@ import { TrendChart } from "@/components/charts/trend-chart";
 import { FirstRunTips } from "@/components/shell/first-run-tips";
 import { BarList } from "@/components/charts/bar-list";
 import { Funnel } from "@/components/charts/funnel";
-import { adminSetup, agentDashboard, teamDashboard, teamToday } from "./_data";
+import { adminSetup, agentDashboard, teamDashboard, teamToday, type SetupStep } from "./_data";
 import { agentEarningsHref, agentLeadsHref, teamTodayLabel } from "./drill";
 
 export const metadata = { title: "Dashboard" };
@@ -54,7 +54,7 @@ async function AgentView({ user }: { user: CurrentUser }) {
         storageKey="tips-agent-v1"
         title="How to use this app"
         steps={[
-          <span key="1"><span className="font-medium text-fg">Add your GroMo links</span> once, under Cards &amp; Links, so every sale is paid to you.</span>,
+          <span key="1"><span className="font-medium text-fg">Add your GroMo links</span> once, under <Link href="/cards" className="font-medium text-primary underline underline-offset-2">Cards &amp; Links</Link>, so every sale is paid to you.</span>,
           <span key="2">Tap <span className="font-medium text-fg">Start calling</span>. The app picks who to call next: due follow-ups first, then the hottest leads.</span>,
           <span key="3">After each call, tap what happened, then <span className="font-medium text-fg">Save &amp; next</span>. If the customer says &ldquo;call me later&rdquo;, pick a follow-up time and they come back to you then.</span>,
           <span key="4">Customer interested? Tap <span className="font-medium text-fg">Send GroMo link</span> to send the application on WhatsApp. When GroMo approves the card, your share shows under <span className="font-medium text-fg">My earnings</span>.</span>,
@@ -68,7 +68,7 @@ async function AgentView({ user }: { user: CurrentUser }) {
               ? `${plural(d.cardsWithNoLink, "card")} cannot be shared until you add your link.`
               : `${plural(d.cardsWithoutMyLink, "card")} still ${d.cardsWithoutMyLink === 1 ? "uses" : "use"} the agency's default link, so add your own to be sure each sale is credited to you.`}
           </p>
-          <Link href="/cards" className={buttonClass("outline", "sm")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Add my links</Link>
+          <Link href="/cards?need=links#catalog" className={buttonClass("outline", "sm")}><Link2 className="h-3.5 w-3.5" aria-hidden /> Add my links</Link>
         </div>
       )}
       <Card className="p-5">
@@ -153,44 +153,18 @@ async function AgentView({ user }: { user: CurrentUser }) {
 async function TeamView({ user }: { user: CurrentUser }) {
   const [d, setup, todayRows] = await Promise.all([teamDashboard(user), user.role === "ADMIN" ? adminSetup(user.id) : Promise.resolve(null), teamToday(user)]);
   const isAdmin = user.role === "ADMIN";
-  // Phones: Team today right after the setup card, so a TL sees who is calling without scrolling past five stats.
-  // From sm up the stats row comes first again (it fits on one screen there).
+  // Phones: the day first. Shortcuts (one compact row), then Team today and today's numbers, then the setup
+  // checklist and the money tips (open on the first visit only). A new agency with no agents yet sees the setup
+  // checklist straight under the shortcuts instead, because there is no day to show.
+  // From sm up: shortcuts, tips, setup, stats, Team today (it all fits on one screen there).
+  const setupCard = setup ? <SetupChecklist steps={setup} /> : null;
+  const setupFirst = todayRows.length === 0;
   return (
     <div className="flex flex-col gap-5">
       {isAdmin && <OwnerShortcuts />}
-      {isAdmin && (
-        <div className="sm:-order-3">
-          <FirstRunTips
-            storageKey="tips-owner-v1"
-            title="How the money works"
-            steps={[
-              <span key="1">Agents send customers your GroMo links. GroMo pays the agency for every card it approves.</span>,
-              <span key="2">Whenever you get a new report from GroMo (weekly works well), tap <span className="font-medium text-fg">Import GroMo report</span>. Approvals and each agent&apos;s earnings update by themselves.</span>,
-              <span key="3">Each agent earns their share (set on the Team page) of what GroMo pays. <span className="font-medium text-fg">Pay agents</span> shows who is owed how much; record each payment there.</span>,
-              <span key="4">If GroMo later reverses an approval, that earning comes off what the agent is owed (if it was already paid, Pay agents shows it as overpaid). The report preview shows this before anything changes.</span>,
-            ]}
-          />
-        </div>
-      )}
-      {setup && (
-        <Card className="sm:-order-2">
-          <CardHeader title="Finish setting up" description={`${setup.filter((s) => s.done).length} of ${setup.length} steps done. This card disappears when everything is ready.`} />
-          <ol className="divide-y divide-border">
-            {setup.map((s, i) => (
-              <li key={s.key} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                {s.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-success" aria-label="Done" /> : <Circle className="h-5 w-5 shrink-0 text-fg-subtle" aria-label="To do" />}
-                <div className="min-w-0 flex-1 basis-48">
-                  <p className={`text-sm font-medium ${s.done ? "text-fg-muted line-through" : ""}`}>{i + 1}. {s.title}</p>
-                  <p className="text-xs text-fg-muted">{s.detail}</p>
-                </div>
-                {!s.done && <Link href={s.href} className={buttonClass("outline", "sm")}>{s.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
-              </li>
-            ))}
-          </ol>
-        </Card>
-      )}
+      {setupFirst && setupCard}
       <Card>
-        <CardHeader title="Team today" description="Calls, connected calls and links since midnight, and follow-ups that are overdue right now. Tap an agent to open their leads." />
+        <CardHeader title="Team today" description="Calls, connected calls and links since midnight; overdue follow-ups right now. Tap an agent to open their leads." />
         <CardBody className="px-0">
           {todayRows.length === 0 ? (
             <div className="px-5"><EmptyState title="No active agents yet" description="Add your team on the Team page to see their day here." /></div>
@@ -266,6 +240,22 @@ async function TeamView({ user }: { user: CurrentUser }) {
         </div>
       </div>
 
+      {!setupFirst && setupCard}
+      {isAdmin && (
+        <div className="sm:-order-3">
+          <FirstRunTips
+            storageKey="tips-owner-v1"
+            mode="collapse"
+            title="How the money works"
+            steps={[
+              <span key="1">Agents send customers your GroMo links. GroMo pays the agency for every card it approves.</span>,
+              <span key="2">Whenever you get a new report from GroMo (weekly works well), tap <span className="font-medium text-fg">Import GroMo report</span>. Approvals and each agent&apos;s earnings update by themselves.</span>,
+              <span key="3">Each agent earns their share (set on the Team page) of what GroMo pays. <span className="font-medium text-fg">Pay agents</span> shows who is owed how much; record each payment there.</span>,
+              <span key="4">If GroMo later reverses an approval, that earning comes off what the agent is owed (if it was already paid, Pay agents shows it as overpaid). The report preview shows this before anything changes.</span>,
+            ]}
+          />
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader title="Calls in the last 14 days" />
@@ -382,24 +372,64 @@ async function TeamView({ user }: { user: CurrentUser }) {
 /** The owner's everyday jobs, one tap each (on a phone most of them are otherwise behind the More menu). */
 function OwnerShortcuts() {
   const items = [
-    { href: "/sales/import", icon: FileUp, label: "Import GroMo report", sub: "Update approvals and earnings", primary: true },
-    { href: "/earnings", icon: Wallet, label: "Pay agents", sub: "See who is owed and record a payment" },
-    { href: "/leads/import", icon: Upload, label: "Import leads", sub: "Add customers to call from a CSV file" },
-    { href: "/team", icon: UserPlus, label: "Add agents", sub: "Logins, targets and their share" },
+    { href: "/sales/import", icon: FileUp, label: "Import GroMo report", short: "Import report", sub: "Update approvals and earnings", primary: true },
+    { href: "/earnings", icon: Wallet, label: "Pay agents", short: "Pay agents", sub: "See who is owed and record a payment" },
+    { href: "/leads/import", icon: Upload, label: "Import leads", short: "Import leads", sub: "Add customers to call from a CSV file" },
+    { href: "/team", icon: UserPlus, label: "Add agents", short: "Add agents", sub: "Logins, targets and their share" },
   ];
+  // Phones: one compact row of four (icon and a short name), so the day's numbers start in the first screen.
   return (
-    <nav aria-label="Quick actions" className="grid grid-cols-2 gap-3 sm:-order-3 lg:grid-cols-4">
+    <nav aria-label="Quick actions" className="grid grid-cols-4 gap-2 sm:-order-4 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
       {items.map((it) => (
         <Link
           key={it.href}
           href={it.href}
-          className={`flex min-h-11 flex-col gap-1 rounded-2xl border p-3.5 shadow-card transition-colors active:opacity-80 ${it.primary ? "border-primary bg-primary text-on-primary hover:bg-primary-hover" : "border-border bg-surface hover:bg-surface-2"}`}
+          className={`flex min-h-11 flex-col items-center gap-1 rounded-2xl border px-1 py-2.5 text-center shadow-card transition-colors active:opacity-80 sm:items-start sm:p-3.5 sm:text-left ${it.primary ? "border-primary bg-primary text-on-primary hover:bg-primary-hover" : "border-border bg-surface hover:bg-surface-2"}`}
         >
           <it.icon className="h-5 w-5" aria-hidden />
-          <span className="text-sm leading-snug font-semibold">{it.label}</span>
-          <span className={`text-xs leading-snug ${it.primary ? "opacity-85" : "text-fg-muted"}`}>{it.sub}</span>
+          <span className="text-xs leading-tight font-semibold sm:hidden">{it.short}</span>
+          <span className="hidden text-sm leading-snug font-semibold sm:inline">{it.label}</span>
+          <span className={`hidden text-xs leading-snug sm:inline ${it.primary ? "opacity-85" : "text-fg-muted"}`}>{it.sub}</span>
         </Link>
       ))}
     </nav>
+  );
+}
+
+/**
+ * The owner's setup checklist, kept short: a progress line and only the steps still to do, each one tap away.
+ * The next step also says why it matters; the others are a single line.
+ */
+function SetupChecklist({ steps }: { steps: SetupStep[] }) {
+  const done = steps.filter((s) => s.done).length;
+  const todo = steps.filter((s) => !s.done);
+  return (
+    <Card className="sm:-order-2">
+      <div className="px-5 pt-4 pb-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h2 className="text-[15px] font-semibold tracking-tight text-fg">Finish setting up</h2>
+          <span className="tnum text-[13px] text-fg-muted">{done} of {steps.length} done</span>
+        </div>
+        <div className="mt-2">
+          <Progress value={done} max={steps.length} label="Setup steps done" />
+        </div>
+      </div>
+      <ol className="divide-y divide-border border-t border-border">
+        {todo.map((s, i) => (
+          <li key={s.key}>
+            <Link href={s.href} className="flex min-h-11 items-center gap-3 px-5 py-2.5 hover:bg-surface-2/60">
+              <Circle className="h-4 w-4 shrink-0 text-fg-subtle" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium break-words">{s.title}</span>
+                {i === 0 && <span className="block text-xs text-fg-muted">{s.detail}</span>}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+                {s.cta} <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }

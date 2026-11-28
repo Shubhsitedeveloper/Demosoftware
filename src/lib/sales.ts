@@ -86,3 +86,23 @@ export async function syncLeadStatuses(leadIds: string[], tx: Tx = db): Promise<
     ) d
     WHERE l."id" = d."leadId" AND l."status" IS DISTINCT FROM d."derived"`;
 }
+
+/**
+ * A P2002 on the (leadId, productId, applicationKey) index: a second live sale without a reference for the same
+ * customer and card. Re-applications are told apart by their GroMo reference (see Sale.applicationKey).
+ */
+export function isApplicationClash(e: unknown): boolean {
+  if (!(e instanceof Prisma.PrismaClientKnownRequestError) || e.code !== "P2002") return false;
+  const target = (e.meta as { target?: unknown } | undefined)?.target;
+  return Array.isArray(target) ? target.includes("applicationKey") : String(target ?? "").includes("applicationKey");
+}
+
+/**
+ * The customer's live sale for this card that has no reference yet (at most one; a rejected sale without a
+ * reference is closed history and never counts). This is the sale a link reminder, "mark applied" and a report
+ * row without a reference belong to. Sales WITH a reference are separate applications (re-applications).
+ */
+export async function unreferencedSale(leadId: string, productId: string, tx: Tx = db) {
+  return tx.sale.findUnique({ where: { leadId_productId_applicationKey: { leadId, productId, applicationKey: "" } }, select: { id: true, status: true, reference: true } });
+}
+

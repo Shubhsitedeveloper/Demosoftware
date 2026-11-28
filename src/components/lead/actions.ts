@@ -13,8 +13,8 @@ import { aiEnabled, aiSummarizeNote, aiLeadInsight, aiCardPitch, aiWhatsApp, typ
 import { redact } from "@/lib/redact";
 import { clampScore, clearsDueFollowUp, DUPLICATE_CALL_WINDOW_MS, followUpProblem, manualStatusProblem, scoreLabelFor, autoRetryAt } from "@/lib/lead-rules";
 import { ruleNote } from "@/lib/notes-core";
-import { nextSaleState } from "@/lib/sales-core";
-import { isReferenceClash, moveOpenSales, syncLeadStatus } from "@/lib/sales";
+import { mayStartApplication, nextSaleState } from "@/lib/sales-core";
+import { isApplicationClash, isReferenceClash, moveOpenSales, syncLeadStatus } from "@/lib/sales";
 import { dialTarget } from "@/lib/dial";
 import { normRef } from "@/lib/gromo-report";
 import { aiGuard } from "@/lib/ai-guard";
@@ -395,11 +395,14 @@ export async function linkOptionsAction(leadId: string) {
     const lead = await mustLead(user, leadId);
     const [templates, sales] = await Promise.all([
       db.template.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, name: true, body: true } }),
-      db.sale.findMany({ where: { leadId: lead.id }, select: { productId: true } }),
+      db.sale.findMany({ where: { leadId: lead.id }, select: { productId: true, status: true } }),
     ]);
+    // A card counts as "sent" while an application for it is live; after a rejection a new link is a re-application.
+    const byCard = new Map<string, { status: string }[]>();
+    for (const x of sales) byCard.set(x.productId, [...(byCard.get(x.productId) ?? []), x]);
     return {
       templates: templates.filter((t) => isLinkTemplate(t.body)).map((t) => ({ id: t.id, name: t.name, followUp: isFollowUpTemplate(t) })),
-      sentProductIds: sales.map((x) => x.productId),
+      sentProductIds: [...byCard].flatMap(([pid, list]) => (mayStartApplication(list) ? [] : [pid])),
       block: contactBlock(lead),
     };
   });
@@ -423,7 +426,7 @@ export async function buildMessageAction(raw: z.input<typeof msgSchema>) {
     mustContact(lead);
     const { product, url } = await resolveLink(user, lead, input.productId);
     const vars = { name: lead.name.split(/\s+/)[0], card: product.name, bank: product.bank, link: url, agent: user.name.split(/\s+/)[0] };
-    const resend = !!(await db.sale.findUnique({ where: { leadId_productId: { leadId: lead.id, productId: product.id } }, select: { id: true } }));
+    const resend = !mayStartApplication(await db.sale.findMany({ where: { leadId: lead.id, productId: product.id }, select: { status: true } }));
     let body: string;
     let ai = false;
     if (input.useAi && aiEnabled()) {
@@ -467,23 +470,33 @@ export async function sendLinkAction(raw: z.input<typeof sendSchema>) {
     }
     const owner = lead.assignedToId ?? user.id;
     const now = new Date();
-    const key = { leadId_productId: { leadId: lead.id, productId: product.id } };
-    const existing = await db.$transaction(async (tx) => {
-      const before = await tx.sale.findUnique({ where: key, select: { id: true, status: true } });
-      if (!before) {
-        await tx.sale.create({ data: { leadId: lead.id, productId: product.id, userId: owner, status: "LINK_SENT", channel: input.channel } });
-      } else if (before.status === "LINK_SENT") {
-        // The lead may have changed hands since the first link: the open application follows the lead.
-        await moveOpenSales([lead.id], owner, tx);
-        // A reminder for a link that is still open. Decided/applied applications keep their dates.
-        await tx.sale.update({ where: { id: before.id }, data: { sentAt: now, channel: input.channel } });
-      }
-      await tx.activity.create({
-        data: { leadId: lead.id, userId: user.id, type: "LINK", note: `GroMo link for ${product.bank} ${product.name} ${input.channel === "WHATSAPP" ? "sent on WhatsApp" : "copied"}${before ? " (reminder)" : ""}` },
+    // One customer, one card: a new sale (application) only when none is live. After every earlier application
+    // for the card was rejected, the link starts a re-application (a new sale, told apart later by its reference).
+    const record = () =>
+      db.$transaction(async (tx) => {
+        const sales = await tx.sale.findMany({ where: { leadId: lead.id, productId: product.id }, select: { id: true, status: true }, orderBy: { sentAt: "desc" } });
+        const fresh = mayStartApplication(sales);
+        const open = sales.find((s) => s.status === "LINK_SENT");
+        if (fresh) {
+          await tx.sale.create({ data: { leadId: lead.id, productId: product.id, userId: owner, status: "LINK_SENT", channel: input.channel } });
+        } else if (open) {
+          // The lead may have changed hands since the first link: the open application follows the lead.
+          await moveOpenSales([lead.id], owner, tx);
+          // A reminder for a link that is still open. Decided/applied applications keep their dates.
+          await tx.sale.update({ where: { id: open.id }, data: { sentAt: now, channel: input.channel } });
+        }
+        const how = fresh ? (sales.length ? " (new application after a rejection)" : "") : " (reminder)";
+        await tx.activity.create({
+          data: { leadId: lead.id, userId: user.id, type: "LINK", note: `GroMo link for ${product.bank} ${product.name} ${input.channel === "WHATSAPP" ? "sent on WhatsApp" : "copied"}${how}` },
+        });
+        await tx.lead.update({ where: { id: lead.id }, data: { lastContactAt: now } });
+        await syncLeadStatus(lead.id, tx);
+        return fresh ? null : sales[0];
       });
-      await tx.lead.update({ where: { id: lead.id }, data: { lastContactAt: now } });
-      await syncLeadStatus(lead.id, tx);
-      return before;
+    // Two sends at the same moment: the second one's new sale clashes with the first one's, and it is a reminder.
+    const existing = await record().catch((e) => {
+      if (isApplicationClash(e)) return record();
+      throw e;
     });
     await rescoreLead(lead.id);
     await audit(user.id, "lead.link_sent", "lead", lead.id, { product: product.id, channel: input.channel, reused: !!existing });

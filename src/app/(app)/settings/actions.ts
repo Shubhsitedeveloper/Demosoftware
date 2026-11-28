@@ -1,15 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { actionUser, changeOwnPassword, currentSessionHash, PasswordError, requireRecentAuth } from "@/lib/auth";
+import { actionUser, changeOwnPassword, currentSessionHash, PasswordError, requireRecentAuth, secureCookie } from "@/lib/auth";
 import { run } from "@/lib/action";
 import { audit } from "@/lib/audit";
 import { setSetting } from "@/lib/settings";
 import { normalizePhone } from "@/lib/phone";
 import { phoneHash } from "@/lib/leads";
-import { beginSetup, confirmIdentity, confirmSetup, disableTwoStep, regenerateRecoveryCodes } from "@/lib/two-step";
+import { beginSetup, confirmIdentity, confirmSetup, disableTwoStep, postponeTwoStep, regenerateRecoveryCodes } from "@/lib/two-step";
+import { deviceName } from "@/lib/device";
+import { indiaDay, TWO_STEP_BANNER_COOKIE, twoStepBannerState } from "@/lib/session-core";
 
 const profileSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
@@ -58,11 +61,56 @@ const codeSchema = z.string().trim().min(6, "Enter the 6-digit code").max(20);
  * Two-step sign-in is for admins, whose accounts can see full numbers and export data (required
  * after a grace period). These two actions keep working once that period is over.
  */
-export async function startTwoStepSetupAction() {
+export async function startTwoStepSetupAction(input: { password: string }) {
   return run(async () => {
     const me = await actionUser(["ADMIN"], { allowTwoStepDue: true });
-    return beginSetup(me.id);
+    const password = z.string().min(1, "Enter your password to turn on two-step sign-in").max(200).parse(input?.password ?? "");
+    return beginSetup(me.id, password);
   });
+}
+
+/**
+ * "Remind me tomorrow" on the required setup page (src/lib/two-step.ts, postponeTwoStep): the
+ * password again, at most 3 times, written to the audit log and shown to every admin as an alert.
+ */
+export async function postponeTwoStepAction(input: { password: string }) {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"], { allowTwoStepDue: true });
+    const password = z.string().max(200).parse(input?.password ?? "");
+    const res = await postponeTwoStep(me.id, password);
+    await audit(me.id, "user.two_step_postpone", "user", me.id, { until: res.until.toISOString(), left: res.left, alert: true });
+    revalidatePath("/", "layout");
+    return { left: res.left };
+  });
+}
+
+/** "Remind me tomorrow" on the two-step banner: hidden on this device until midnight (not in the last 2 days). */
+export async function hideTwoStepBannerAction() {
+  return run(async () => {
+    const me = await actionUser(["ADMIN"]);
+    const now = Date.now();
+    if (!twoStepBannerState(me.twoStepDueAt, "/dashboard", null, now).canHide) throw new Error("This reminder stays until two-step sign-in is on: the deadline is close.");
+    const day = indiaDay(now);
+    const midnightIst = new Date(`${day}T00:00:00+05:30`).getTime() + 86_400_000;
+    const secure = secureCookie();
+    (await cookies()).set(TWO_STEP_BANNER_COOKIE, day, { httpOnly: true, secure, sameSite: "lax", path: "/", expires: new Date(midnightIst) });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** Signs one of your other devices out ("Signed-in devices" in Settings). */
+export async function signOutDeviceAction(sessionId: string) {
+  return run(async () => {
+    const me = await actionUser();
+    const id = z.string().min(1).max(64).parse(sessionId);
+    const keep = await currentSessionHash();
+    const s = await db.session.findFirst({ where: { id, userId: me.id }, select: { tokenHash: true, userAgent: true } });
+    if (!s) throw new Error("That device is already signed out");
+    if (s.tokenHash === keep) throw new Error("This is the device you are using. Use Sign out in the menu instead.");
+    const res = await db.session.deleteMany({ where: { id, userId: me.id, NOT: { tokenHash: keep } } });
+    if (res.count) await audit(me.id, "user.session_revoke", "user", me.id, { device: deviceName(s.userAgent) });
+    revalidatePath("/settings");
+  }, "Device signed out");
 }
 
 const setupSchema = z.object({ password: z.string().min(1, "Enter your password to turn on two-step sign-in").max(200), code: codeSchema });

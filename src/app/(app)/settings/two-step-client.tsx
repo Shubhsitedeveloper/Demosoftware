@@ -68,28 +68,33 @@ function Setup({ onEnabled, dueAt }: { onEnabled: (codes: string[]) => void; due
   const [password, setPassword] = useState("");
   const [pending, start] = useTransition();
 
+  // Step 1 asks for the password, before any code exists: on one phone the user copies the code from
+  // the app and comes back, so the code must be the last thing typed, before it changes.
   if (!setup) {
     return (
-      <div className="space-y-3">
+      <form
+        className="space-y-3"
+        action={() => start(async () => {
+          const res = await startTwoStepSetupAction({ password });
+          if (res.ok) setSetup(res.data);
+          else toast.error(res.error);
+        })}
+      >
         <p className="text-sm text-fg-muted">Your admin account can see full phone numbers and export data. With two-step sign-in, a stolen password alone is not enough to get in.</p>
         {dueAt && (
           <p className="rounded-xl bg-warning-soft px-3 py-2 text-sm text-warning" suppressHydrationWarning>
             Admin accounts need it from <b>{formatDate(dueAt)}</b>. It takes about 2 minutes with a free app on your phone.
           </p>
         )}
+        <Field label="Your password" htmlFor="ts-setup-pw" hint="To confirm it's you before your sign-in changes">
+          <Input id="ts-setup-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className="max-w-72" />
+        </Field>
         <div className="flex justify-end">
-          <Button
-            loading={pending}
-            onClick={() => start(async () => {
-              const res = await startTwoStepSetupAction();
-              if (res.ok) setSetup(res.data);
-              else toast.error(res.error);
-            })}
-          >
+          <Button type="submit" loading={pending} disabled={!password}>
             <ShieldCheck className="h-4 w-4" aria-hidden /> Set up two-step sign-in
           </Button>
         </div>
-      </div>
+      </form>
     );
   }
 
@@ -139,16 +144,13 @@ function Setup({ onEnabled, dueAt }: { onEnabled: (codes: string[]) => void; due
           </details>
         </li>
         <li className="space-y-3">
-          <Field label="Enter the 6-digit code the app shows" htmlFor="ts-code">
+          <Field label="Enter the 6-digit code the app shows" htmlFor="ts-code" hint="It changes every 30 seconds. Type the one shown now and tap Turn on.">
             <Input id="ts-code" value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required className="max-w-40 tnum tracking-widest" placeholder="123456" />
-          </Field>
-          <Field label="Your password" htmlFor="ts-setup-pw" hint="To confirm it's you before your sign-in changes">
-            <Input id="ts-setup-pw" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required className="max-w-72" />
           </Field>
         </li>
       </ol>
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={() => setSetup(null)}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={() => { setSetup(null); setCode(""); setPassword(""); }}>Cancel</Button>
         <Button type="submit" loading={pending} disabled={code.replace(/\s/g, "").length !== 6 || !password}>Turn on</Button>
       </div>
     </form>

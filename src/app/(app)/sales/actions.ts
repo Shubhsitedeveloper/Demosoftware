@@ -14,8 +14,8 @@ import { rescoreLead } from "@/lib/leads";
 import { formatINR, monthLabel } from "@/lib/format";
 import { isDecided, normRef } from "@/lib/gromo-report";
 import { addedOverpayment, capEarning, correctionMoves, planSaleChange, rememberApproval, shareFor } from "@/lib/sales-core";
-import { isReferenceClash, monthKeyOf, syncLeadStatus } from "@/lib/sales";
-import { ledgerBalanceOf } from "@/lib/earnings";
+import { isApplicationClash, isReferenceClash, monthKeyOf, syncLeadStatus } from "@/lib/sales";
+import { isRetryableConflict, ledgerBalanceOf, ledgerTransaction } from "@/lib/earnings";
 
 const schema = z.object({
   saleId: z.string().min(1).max(64),
@@ -98,7 +98,10 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
 
     let clawback = 0;
     try {
-      clawback = await serializableRetry(() => db.$transaction(
+      // The ledger rule (src/lib/earnings.ts), the same as markPaid and the report import: serializable,
+      // the sale's agent locked first, retried on a conflict.
+      clawback = await ledgerTransaction(
+        [sale.userId],
         async (tx) => {
           // --- money taken back that the agent may already have been paid -------
           // The same net ledger (every month, carry included) as the payout sheet, read in this
@@ -142,13 +145,13 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
           await syncLeadStatus(sale.leadId, tx);
           return recover;
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-      ));
+      );
     } catch (e) {
       if (e instanceof NeedsConfirm) return { done: false, needsConfirm: e.message };
-      if (e instanceof StaleSale || (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")) {
+      if (e instanceof StaleSale || isRetryableConflict(e)) {
         throw new Error("This sale was changed meanwhile (for example by a GroMo report import). Reload the page and try again.");
       }
+      if (isApplicationClash(e)) throw new Error("This customer already has another open application for this card without a reference. Add the GroMo reference to one of them first.");
       if (isReferenceClash(e)) throw new Error(user.role === "AGENT" ? REF_AGENT_MSG : "This reference already belongs to another sale. Check the number and try again.");
       throw e;
     }
@@ -171,20 +174,6 @@ export async function updateSaleStatus(input: z.infer<typeof schema>) {
     const counted = change.restoring && next.decidedAt ? monthKeyOf(next.decidedAt) : null;
     return { done: true, status: next.status, earning: next.earning, ...(counted && counted !== monthKeyOf(new Date()) ? { countedIn: monthLabel(counted) } : {}) };
   });
-}
-
-/**
- * A serializable transaction that lost to a concurrent one (P2034) is run again a couple of times: the
- * guarded update then tells a real conflict (this sale changed) from a harmless one (another sale did).
- */
-async function serializableRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T> {
-  for (let i = 1; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (i >= tries || !(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")) throw e;
-    }
-  }
 }
 
 class NeedsConfirm extends Error {}

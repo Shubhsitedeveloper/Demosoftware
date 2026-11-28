@@ -16,7 +16,7 @@ const SETUP_PW = "Setup-pass-2026";
 /** A user with two-step sign-in turned on through the real setup flow. Returns the secret. */
 async function withTwoStep() {
   const user = await makeUser("AGENT", { passwordHash: await hashPassword(SETUP_PW) });
-  const { secret } = await beginSetup(user.id);
+  const { secret } = await beginSetup(user.id, SETUP_PW);
   const recovery = await confirmSetup(user.id, SETUP_PW, totp(base32Decode(secret), Date.now()));
   // The setup used up the current code; start from a clean slate so the test can use it once more.
   await db.user.update({ where: { id: user.id }, data: { totpLastStep: null } });

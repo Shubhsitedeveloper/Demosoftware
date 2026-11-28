@@ -12,7 +12,7 @@ import { createLead, phoneHash, rescoreLead } from "@/lib/leads";
 import { SALE_STATUS_LABEL, type SaleStatus } from "@/lib/constants";
 import { bestProduct, maskedPhoneHint, normRef, parseAmount, parseReportDate, productScore, resolveStatus, typedPhoneMatchesRow } from "@/lib/gromo-report";
 import { nextSaleState, shareFor } from "@/lib/sales-core";
-import { moveOpenSales, salesByReference, syncLeadStatus } from "@/lib/sales";
+import { isApplicationClash, moveOpenSales, salesByReference, syncLeadStatus, unreferencedSale } from "@/lib/sales";
 import { optionsSchema, rowSchema, type ReportOptions, type ReportRow } from "./schema";
 
 /**
@@ -62,9 +62,15 @@ async function saleWithReference(reference: string, tx: Prisma.TransactionClient
   return (await salesByReference([reference], tx))[0] ?? null;
 }
 
-/** `cards`: products the customer already has a sale for (one sale per customer and card, so those cannot be created). */
+/**
+ * `cards`: products the customer has a live sale for that has no reference yet. A report row is that
+ * application (add the reference to it in Sales), so no second sale can be created for them. A card whose
+ * earlier sales all carry another reference, or were rejected, can get a new sale: a re-application.
+ */
 type LeadChoice = { id: string; name: string; phoneLast4: string; agentId: string | null; agent: string | null; exact: boolean; cards: string[] };
-const leadSelect = { id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } }, sales: { select: { productId: true } } } as const;
+const leadSelect = {
+  id: true, name: true, phoneLast4: true, assignedTo: { select: { id: true, name: true } }, sales: { where: { applicationKey: "" }, select: { productId: true } },
+} as const;
 type LeadRow = { id: string; name: string; phoneLast4: string; assignedTo: { id: string; name: string } | null; sales: { productId: string }[] };
 const toChoice = (exact: boolean) => (l: LeadRow): LeadChoice => ({
   id: l.id, name: l.name, phoneLast4: l.phoneLast4, agentId: l.assignedTo?.id ?? null, agent: l.assignedTo?.name ?? null, exact, cards: l.sales.map((s) => s.productId),
@@ -249,14 +255,13 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
       saleId = await db.$transaction(
         async (tx) => {
           if (await saleWithReference(p.reference, tx)) throw new Duplicate();
-          const same = await tx.sale.findUnique({ where: { leadId_productId: { leadId, productId: product.id } }, select: { id: true, reference: true } });
+          // Applications are keyed by reference: another sale for this card under a different reference (an
+          // earlier application) does not stop this one. The live sale WITHOUT a reference does: the row is that
+          // application (or, without a reference, the same row applied again).
+          const same = await unreferencedSale(leadId, product.id, tx);
           if (same) {
-            if (!p.reference || normRef(same.reference) === p.reference) throw new Duplicate();
-            throw new Error(
-              same.reference
-                ? "This customer already has a sale for this card with a different reference. Check it in Sales."
-                : "This customer already has a sale for this card. Add the reference to it in Sales and import the report again.",
-            );
+            if (!p.reference) throw new Duplicate();
+            throw new Error("This customer already has a sale for this card without a reference. Add the reference to it in Sales and import the report again.");
           }
           const sale = await tx.sale.create({
             data: {
@@ -288,11 +293,9 @@ export async function createSaleFromRow(row: ReportRow, options: ReportOptions, 
       );
     } catch (e) {
       // A second click racing the first one loses and simply returns the first sale.
-      const race = e instanceof Duplicate || (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2002" || e.code === "P2034"));
+      const race = e instanceof Duplicate || isApplicationClash(e) || (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2002" || e.code === "P2034"));
       if (!race) throw e;
-      const first =
-        (await saleWithReference(p.reference)) ??
-        (await db.sale.findUnique({ where: { leadId_productId: { leadId, productId: product.id } }, select: { id: true } }));
+      const first = p.reference ? await saleWithReference(p.reference) : await unreferencedSale(leadId, product.id);
       if (!first) throw new Error("Another change was being saved at the same time. Please try again.");
       return { saleId: first.id, duplicate: true, leadCreated, leadAssigned: false };
     }

@@ -8,7 +8,7 @@ import { run } from "@/lib/action";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { formatINR } from "@/lib/format";
-import { ledgerBalanceOf } from "@/lib/earnings";
+import { isRetryableConflict, ledgerBalanceOf, ledgerTransaction } from "@/lib/earnings";
 
 const schema = z.object({
   userId: z.string().min(1).max(64),
@@ -34,7 +34,10 @@ export async function markPaid(input: z.infer<typeof schema>) {
     if (agent.role === "ADMIN") throw new Error("Direct agency sales have no payout");
 
     try {
-      const p = await db.$transaction(
+      // The ledger rule (src/lib/earnings.ts): serializable, this agent locked first, retried on a conflict.
+      // A GroMo report taking this agent's money back at the same moment is waited for, never raced.
+      const p = await ledgerTransaction(
+        [agent.id],
         async (tx) => {
           // Checked again in here: a resend that waited for the first one to commit sees its payout and must not
           // then be judged against the balance that payout already took ("Nothing is due").
@@ -55,7 +58,6 @@ export async function markPaid(input: z.infer<typeof schema>) {
           });
           return { created, due };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
       if (p.first) return { id: p.first.id, duplicate: true };
       await audit(user.id, "payout.create", "payout", p.created.id, {
@@ -69,7 +71,7 @@ export async function markPaid(input: z.infer<typeof schema>) {
       return { id: p.created.id, duplicate: false };
     } catch (e) {
       // Same request arriving twice at the same moment: the second one loses the race and is simply the first.
-      if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === "P2002" || e.code === "P2034")) {
+      if ((e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") || isRetryableConflict(e)) {
         const first = await db.payout.findUnique({ where: { requestKey: data.requestKey }, select: { id: true } });
         if (first) return { id: first.id, duplicate: true };
         throw new Error("Another payment was being saved at the same time. Please check the list and try again.");

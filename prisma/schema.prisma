@@ -37,6 +37,8 @@ model User {
   recoveryCodes      String[]  @default([])
   // Admins must turn on two-step sign-in by this time (a grace period after becoming admin). Null: 7 days after createdAt.
   twoStepDueAt       DateTime?
+  // "Remind me tomorrow" presses on the required setup page since two-step was last turned on (at most 3).
+  twoStepPostpones   Int       @default(0)
   // Security alerts (admin added, two-step changed...) newer than this are shown to this admin.
   alertsSeenAt       DateTime?
   createdAt     DateTime  @default(now())
@@ -196,6 +198,10 @@ model Sale {
   // `reference` in one spelling (upper case, no spaces). Set by a database trigger on every write of
   // `reference` (never by the app), so one GroMo reference can belong to one sale only, whoever writes it.
   referenceKey      String?         @unique
+  // Which application of this customer and card the sale is, kept by the same trigger: the reference key, or
+  // "" for the one live sale without a reference (a rejected sale without one gets its own id). A customer can
+  // re-apply for a card under a new reference, but never has two unreferenced live sales for it.
+  applicationKey    String          @default("")
   // Remembered when a recorded approval is lowered or reversed, so a re-approval restores the real
   // GroMo payout and goes back to the month it was first counted in.
   previousEarning   Int?
@@ -207,7 +213,7 @@ model Sale {
   updatedAt   DateTime  @updatedAt
   moneyMoves        SaleMoneyMove[]
 
-  @@unique([leadId, productId])
+  @@unique([leadId, productId, applicationKey])
   @@index([userId, status])
   @@index([userId, sentAt])
   @@index([sentAt])

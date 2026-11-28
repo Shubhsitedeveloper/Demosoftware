@@ -1,15 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
-import { canExport } from "@/lib/access";
+import { exportGate } from "@/lib/export-gate";
 import { payoutSheet, validMonth } from "@/lib/earnings";
 import { monthKey } from "@/lib/format";
 import { audit } from "@/lib/audit";
 import { csvCell } from "@/lib/csv";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canExport(user)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  // Every agent's name, share and dues: the same step-up and quota as the leads export.
+  const gate = await exportGate(req, "Only an admin can export payouts");
+  if ("response" in gate) return gate.response;
+  const { user } = gate;
   const month = validMonth(req.nextUrl.searchParams.get("month") ?? undefined, monthKey());
   const rows = await payoutSheet(month, null);
   const header = ["Agent", "Role", "Approvals", "GroMo earning", "Share %", "Agent payout", "Agency margin", "Paid", "Due", "Overpaid", "Balance from earlier months"];

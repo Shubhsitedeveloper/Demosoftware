@@ -7,13 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { markPaid } from "@/app/(app)/earnings/actions";
 import { updateSaleStatus } from "@/app/(app)/sales/actions";
-import { applyReport, previewReport } from "@/app/(app)/sales/import/actions";
-import { createSaleFromRow } from "@/app/(app)/sales/import/create-actions";
 import { markAppliedAction } from "@/components/lead/actions";
 import { ledgerBalanceOf, payoutSheet } from "@/lib/earnings";
 import { syncLeadStatuses } from "@/lib/sales";
 import { deriveLeadStatus } from "@/lib/sales-core";
-import { asCurrent, freshPhone, makeLead, makeProduct, makeUser, requestKey, signInAs, uid } from "./fixtures";
+import { applyAsPreviewed, asCurrent, makeLead, makeProduct, makeUser, requestKey, signInAs, uid } from "./fixtures";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let agent: Awaited<ReturnType<typeof makeUser>>;
@@ -144,45 +142,20 @@ describe("reference key", () => {
   });
 });
 
-describe("Create sale from a report row", () => {
-  it("is not offered when the customer already has this card under another reference (re-application after a rejection)", async () => {
-    const phone = freshPhone();
-    const lead = await makeLead(asCurrent(admin), agent.id, phone);
-    const oldRef = `OLD${uid()}`.toUpperCase();
-    await db.sale.create({ data: { leadId: lead.id, productId: card.id, userId: agent.id, status: "REJECTED", decidedAt: mid("2026-09"), reference: oldRef } });
-
-    const row = { reference: `NEW${uid()}`, phone, status: "Approved", payout: "1000", product: `${card.bank} ${card.name}` };
-    const p = unwrap(await previewReport([row]));
-    expect(p.unmatched).toHaveLength(1);
-    expect(p.unmatched[0].creatable).toBe(false);
-    expect(p.unmatched[0].reason).toContain(`under reference ${oldRef}`);
-    // and what the preview says is what create does
-    const r = await createSaleFromRow(row, {}, { agentId: agent.id, productId: card.id, leadId: lead.id });
-    expect(r.ok).toBe(false);
-
-    // A different card for the same customer is creatable, and the create succeeds.
-    const other = await makeProduct(1500);
-    const row2 = { ...row, reference: `NEW${uid()}`, product: `${other.bank} ${other.name}` };
-    const p2 = unwrap(await previewReport([row2]));
-    expect(p2.unmatched[0].creatable).toBe(true);
-    expect(unwrap(await createSaleFromRow(row2, {}, { agentId: agent.id, productId: other.id, leadId: lead.id }))).toMatchObject({ duplicate: false });
-  });
-});
-
 describe("applyReport", () => {
   it("writes the money memory and moves in the same transaction, and restores on re-approval", async () => {
     const ref = `APP${uid()}`.toUpperCase();
     const lead = await makeLead(asCurrent(admin), agent.id);
     const sale = await db.sale.create({ data: { leadId: lead.id, productId: card.id, userId: agent.id, status: "APPLIED", reference: ref, sentAt: mid("2026-10"), appliedAt: mid("2026-10") } });
-    unwrap(await applyReport([{ reference: ref, status: "Approved", payout: "1800", date: "2026-10-20" }]));
-    unwrap(await applyReport([{ reference: ref, status: "Rejected", date: "2026-11-02" }], { allowCorrections: true }));
+    unwrap(await applyAsPreviewed([{ reference: ref, status: "Approved", payout: "1800", date: "2026-10-20" }]));
+    unwrap(await applyAsPreviewed([{ reference: ref, status: "Rejected", date: "2026-11-02" }], { allowCorrections: true }));
     const s = await db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     expect(s).toMatchObject({ status: "REJECTED", previousEarning: 1800 });
     expect(s.previousDecidedAt?.toISOString().slice(0, 10)).toBe("2026-10-20");
     expect((await payoutSheet("2026-10", [agent.id]))[0]).toMatchObject({ reversed: 1260 });
     expect((await db.lead.findUniqueOrThrow({ where: { id: lead.id } })).status).toBe("REJECTED");
 
-    unwrap(await applyReport([{ reference: ref, status: "Approved" }], { allowCorrections: true }));
+    unwrap(await applyAsPreviewed([{ reference: ref, status: "Approved" }], { allowCorrections: true }));
     const back = await db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     expect(back).toMatchObject({ status: "APPROVED", earning: 1800, agentPayout: 1260 });
     expect(back.decidedAt?.toISOString().slice(0, 10)).toBe("2026-10-20");
@@ -218,7 +191,7 @@ describe("applyReport", () => {
     const rows = leads.map((l) => ({ reference: refOf(l.phoneHash), status: "Approved", payout: "1000", date: "2026-10-25" }));
 
     const t0 = Date.now();
-    const r = unwrap(await applyReport(rows));
+    const r = unwrap(await applyAsPreviewed(rows));
     const ms = Date.now() - t0;
     expect(r).toMatchObject({ updated: n, unmatched: 0 });
     expect(ms).toBeLessThan(60_000);

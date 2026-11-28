@@ -46,9 +46,11 @@ export function LeadFilters({ agents, showAgent }: { agents: { id: string; name:
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search name, city, last 4 digits or full number"
+          type="search"
+          enterKeyHint="search"
+          placeholder="Name, city or phone (last 4 digits)"
           className="h-11 pl-9"
-          aria-label="Search leads"
+          aria-label="Search leads by name, city, last 4 digits or full phone number"
         />
         {pending && <span className="absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2 animate-spin rounded-full border-2 border-primary border-r-transparent" aria-hidden />}
       </div>

@@ -7,6 +7,7 @@ import { LEGACY_SESSION_COOKIE } from "@/lib/session-core";
 import type { CurrentUser } from "@/lib/auth";
 import type { Role } from "@/lib/constants";
 import { setCookie } from "./request";
+import { applyReport, previewReport, type ReportOptions, type ReportRow } from "@/app/(app)/sales/import/actions";
 
 export const uid = () => randomBytes(4).toString("hex");
 
@@ -51,3 +52,10 @@ export async function makeLead(by: CurrentUser, assignedToId: string | null, pho
 }
 
 export const requestKey = () => randomUUID();
+
+/** What the import screen does: preview the file, then apply exactly that preview (its fingerprint). */
+export async function applyAsPreviewed(rows: ReportRow[], options: ReportOptions = {}) {
+  const p = await previewReport(rows, options);
+  if (!p.ok) return p;
+  return applyReport(rows, options, p.data.fingerprint);
+}

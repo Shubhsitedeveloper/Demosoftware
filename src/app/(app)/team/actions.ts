@@ -217,10 +217,12 @@ export async function resetTwoStepAction(id: string, auth: Reauth) {
     if (!u) throw new Error("User not found");
     if (!u.totpEnabledAt) throw new Error("Two-step sign-in is already off for this user");
     await confirmIdentity(me.id, reauthSchema.parse(auth));
-    await clearTwoStep(id, { signOut: true });
+    // Required again at their next sign-in (an admin's new phone): a reset is the "lost phone" case,
+    // so it must not open a new password-only week the way a brand-new admin gets.
+    await clearTwoStep(id, { signOut: true, dueAt: new Date() });
     await audit(me.id, "user.two_step_off", "user", id, { name: u.name, email: u.email, ...(u.role === "ADMIN" ? { alert: true } : {}) });
     revalidatePath("/team");
-  }, "Two-step sign-in turned off. The user is signed out on all devices.");
+  }, "Two-step sign-in turned off. The user is signed out on all devices. An admin must set it up again when they next sign in.");
 }
 
 const targetSchema = z.object({

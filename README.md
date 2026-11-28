@@ -76,6 +76,7 @@ To enable AI, create a Google Gemini API key at https://aistudio.google.com/apik
 | `CSP_STRICT` | no | `"false"` turns off the nonce-based script policy (on by default) |
 | `DEMO_SEED` | no | `"1"`: a production build fills an **empty** database with demo data |
 | `DB_BASELINE_PUSH` | no | `"1"` for one deploy only: lets a `db push` database pick up additive schema changes before it is moved to migrations (see below) |
+| `AUDIT_RETENTION_MONTHS` | no | Months the audit log keeps ordinary entries (default `24`, at least `6`; `0` keeps everything). Sign-ins, account, role and settings changes, payments, exports, erasures, purges and security alerts are kept forever. Pruned at most once a day, on sign-in |
 | `TEST_DATABASE_URL` | no | Database for `npm run test:db` (a throwaway schema inside it is used); defaults to `DATABASE_URL` |
 
 ## Deploy on Vercel with Neon
@@ -96,10 +97,11 @@ Any Node host works the same way: set the variables, run `npm run db:deploy`, th
 The schema lives in `prisma/schema.prisma` and every change to it ships as a reviewed SQL migration in `prisma/migrations` (`0_init` is the baseline). `scripts/db-sync.mjs` (`npm run db:deploy`, also run by `vercel-build` and `npm run setup`) applies them:
 
 - **Empty database, or one already using migrations**: `prisma migrate deploy` applies whatever is new.
-- **Database created earlier with `prisma db push`** (tables but no `_prisma_migrations` table, e.g. the first demo): the live schema is compared with `prisma/schema.prisma` (`prisma migrate diff --exit-code`). If they match exactly, the existing migrations are marked as already applied (`prisma migrate resolve --applied 0_init`) and deploy continues. If they differ, the build **stops and changes nothing**, and prints the SQL difference. When that difference only adds things (for example a new index), redeploy once with `DB_BASELINE_PUSH=1`: it runs `prisma db push` first, which refuses anything that would lose data, then baselines. Remove the variable afterwards.
+- **Database created earlier with `prisma db push`** (tables but no `_prisma_migrations` table, e.g. the first demo): db-sync finds the newest migration whose schema equals the live one (it replays the migrations into a scratch schema that it drops afterwards) and marks only those as applied. `migrate deploy` then runs every later migration, with its triggers and backfills, and marked migrations that start with `-- db-sync: rerun-on-baseline` are run again (db push never creates triggers). If no migration matches, the build **stops and changes nothing**, and prints the SQL difference. When that difference only adds things, redeploy once with `DB_BASELINE_PUSH=1`: it runs `prisma db push` first, which refuses anything that would lose data, then baselines. Remove the variable afterwards.
+- **After every deploy** db-sync checks that the triggers the app relies on exist (`Sale_referenceKey` keeps the GroMo reference key; `migrate diff` cannot see triggers) and fails the build otherwise.
 - **Preview deployments** never touch the database. `DEMO_SEED="1"` still fills only an empty database with sample data.
 
-To change the schema: edit `prisma/schema.prisma`, run `npm run db:migrate -- --name what_changed` against your local database (this writes the new migration folder), and commit both. CI fails if the schema and the migrations disagree. Keep changes additive on a database with data: a new unique constraint must first be checked against existing rows. `npm run db:push` is only for throwaway local experiments.
+To change the schema: edit `prisma/schema.prisma`, run `npm run db:migrate -- --name what_changed` against your local database (this writes the new migration folder), and commit both. CI fails if the schema and the migrations disagree. Keep changes additive on a database with data: a new unique constraint must first be checked against existing rows. Do not use `prisma db push` on a database you keep: it skips the hand-written trigger and backfill SQL in the migrations.
 
 ## Tests
 

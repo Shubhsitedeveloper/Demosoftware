@@ -1,5 +1,6 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionUser } from "@/lib/auth";
@@ -19,7 +20,7 @@ import {
   addedOverpayment, correctionMoves, istMonthKey, planSaleChange, rememberApproval, shareFor, type ApprovalMemory, type SaleChange, type SaleMoney,
 } from "@/lib/sales-core";
 import { isReferenceClash, salesByReference, syncLeadStatuses } from "@/lib/sales";
-import { ledgerBalances } from "@/lib/earnings";
+import { ledgerBalances, ledgerTransaction } from "@/lib/earnings";
 import { clientInfo } from "@/lib/request";
 import { optionsSchema, rowsSchema, type ReportOptions, type ReportRow } from "./schema";
 export type { ReportOptions, ReportRow };
@@ -91,6 +92,19 @@ export type Preview = {
   unknownStatuses: UnknownStatus[];
   clawbacks: Clawback[];
   totals: ReportTotals;
+  /** What this preview would do, hashed. Apply refuses when the report no longer plans exactly this. */
+  fingerprint: string;
+};
+export type ApplyResult = {
+  updated: number;
+  unchanged: number;
+  held: number;
+  unmatched: number;
+  corrections: number;
+  /** Overpayment this import added, to be recovered from agents (the preview's clawback total). */
+  recover: number;
+  /** Agents it is to be recovered from. */
+  recoverAgents: number;
 };
 
 const include = {
@@ -223,19 +237,23 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
       const readable = !(to === "APPROVED" && r.payout.trim() && parseAmount(r.payout) == null);
       // A masked mobile alone is matched later by its last 4 digits plus the card name, so it needs a card name.
       const findable = !!r.reference || !!ph || (!!hint && !!r.product);
-      // One sale per customer and card: a customer who already has this card under another reference
-      // (usually an earlier application that was rejected) cannot get a second sale for it.
+      // Applications are keyed by reference, so a customer can re-apply for a card under a new reference.
+      // Only a live sale for the card WITHOUT a reference stops a new one: the row is most likely that sale.
       const card = ph && r.product ? bestProduct(r.product, products) : null;
-      const taken = card ? (leadSales.get(ph!.hash) ?? []).find((s) => s.productId === card.id) : undefined;
+      const sameCard = card ? (leadSales.get(ph!.hash) ?? []).filter((s) => s.productId === card.id) : [];
+      const blocking = sameCard.find((s) => s.applicationKey === "");
+      const earlierApp = sameCard.find((s) => s.reference);
+      const cardName = (s: SaleRow) => `${s.product.bank} ${s.product.name}`;
       unmatched.push({
         ...base,
         phoneLast4: base.phoneLast4 || hint || "",
         reason: !findable
           ? hint ? "Only the last 4 digits and no card name or reference, so this row could never be matched again" : "No reference or mobile number"
           : !readable ? `No matching sale, and payout "${r.payout.slice(0, 24)}" could not be read as an amount`
-          : taken ? `Customer already has a ${taken.product.bank} ${taken.product.name} sale${taken.reference ? ` under reference ${taken.reference}` : ""} (${SALE_STATUS_LABEL[taken.status as SaleStatus]}), usually an earlier application. One customer can have one sale per card, so no sale can be created. Check that sale in Sales.`
+          : blocking ? `Customer has a ${cardName(blocking)} sale without a reference (${SALE_STATUS_LABEL[blocking.status as SaleStatus]}). This row is probably that application: add the reference to it in Sales and preview again.`
+          : earlierApp ? `No sale with this reference. The customer applied for the ${cardName(earlierApp)} before (reference ${earlierApp.reference}, ${SALE_STATUS_LABEL[earlierApp.status as SaleStatus]}), so this is a new application. Create the sale for it.`
           : "No matching sale in the CRM",
-        creatable: findable && readable && !taken,
+        creatable: findable && readable && !blocking,
       });
       continue;
     }
@@ -356,7 +374,7 @@ async function plan(rows: z.infer<typeof rowsSchema>, options: z.infer<typeof op
  * Same net ledger (all months, carry included) and the same rule as the Update dialog:
  * only the overpayment this report adds counts, after any approvals it adds for the agent.
  */
-async function clawbacksFor(updates: Internal[]): Promise<Clawback[]> {
+async function clawbacksFor(updates: Internal[], tx?: Prisma.TransactionClient): Promise<Clawback[]> {
   const per = new Map<string, { agentId: string; agent: string; months: Set<string>; removed: number; added: number }>();
   for (const u of updates) {
     if (!u.change.moves.length) continue;
@@ -370,7 +388,7 @@ async function clawbacksFor(updates: Internal[]): Promise<Clawback[]> {
     per.set(u.sale.userId, e);
   }
   const losers = [...per.values()].filter((e) => e.removed > 0);
-  const ledger = await ledgerBalances(losers.map((e) => e.agentId), null);
+  const ledger = await ledgerBalances(losers.map((e) => e.agentId), null, tx);
   return losers
     .map((e) => {
       const balance = ledger.get(e.agentId)?.balance ?? 0;
@@ -378,6 +396,30 @@ async function clawbacksFor(updates: Internal[]): Promise<Clawback[]> {
     })
     .sort((a, b) => b.recover - a.recover || b.removed - a.removed || a.agent.localeCompare(b.agent));
 }
+
+type Plan = Awaited<ReturnType<typeof plan>>;
+
+/**
+ * Everything the admin sees in a preview and that Apply would do: which sales change and how (status,
+ * payout, agent share, month, reference), what is held back or unmatched, and every agent's clawback with
+ * the balance it was judged on. Timestamps are left out (only the month a payout counts in matters).
+ */
+function fingerprintOf(p: Pick<Plan, "updates" | "held" | "unmatched" | "unchanged" | "clawbacks">): string {
+  const data = {
+    u: p.updates.map((u) => [u.saleId, u.sale.userId, u.from, u.to, u.earning, u.change.next.agentPayout, u.countsIn, u.setReference, u.correction, u.removes]),
+    h: p.held.map((h) => [h.saleId, h.reason]),
+    m: p.unmatched.map((m) => [m.row, m.reason, !!m.creatable]),
+    n: p.unchanged,
+    c: p.clawbacks.map((c) => [c.agentId, c.removed, c.added, c.balance, c.recover]),
+  };
+  return createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 32);
+}
+
+const sameClawbacks = (a: Clawback[], b: Clawback[]) =>
+  JSON.stringify(a.map((c) => [c.agentId, c.balance, c.recover])) === JSON.stringify(b.map((c) => [c.agentId, c.balance, c.recover]));
+
+const fingerprintSchema = z.string().regex(/^[0-9a-f]{32}$/, "Preview the report first");
+const CHANGED = "The report or the sales changed since the preview (for example a payment was recorded, or a sale was updated). Nothing was changed. Preview again and check the figures before applying.";
 
 const publicRow = ({ sale: _s, change: _c, setReference: _r, leadId: _l, ...m }: Internal): PlanRow => m;
 
@@ -395,25 +437,37 @@ export async function previewReport(rows: ReportRow[], options: ReportOptions = 
       unknownStatuses: p.unknownStatuses,
       clawbacks: p.clawbacks,
       totals: p.totals,
+      fingerprint: fingerprintOf(p),
     };
   });
 }
 
-export async function applyReport(rows: ReportRow[], options: ReportOptions = {}) {
-  return run(async () => {
+/**
+ * Applies exactly what the preview showed: `fingerprint` comes from that preview. The report is planned again
+ * against the database as it is now and applied only when the plan is still the same, and the clawbacks are
+ * checked once more inside the transaction, after the agents are locked (the ledger rule, src/lib/earnings.ts).
+ */
+export async function applyReport(rows: ReportRow[], options: ReportOptions, fingerprint: string) {
+  return run(async (): Promise<ApplyResult> => {
     const user = await actionUser(["ADMIN"]);
     const parsed = rowsSchema.parse(rows);
     const opts = optionsSchema.parse(options);
+    const seenFingerprint = fingerprintSchema.parse(fingerprint);
     // Re-plan against the database as it is right now, so nothing stale is applied.
     const p = await plan(parsed, opts);
     if (p.unknownStatuses.length) throw new Error("Some statuses are still not recognised. Choose what they mean (or Skip) and preview again.");
+    if (fingerprintOf(p) !== seenFingerprint) throw new Error(CHANGED);
+    const recover = p.clawbacks.reduce((n, c) => n + c.recover, 0);
 
     const { ip } = await clientInfo().catch(() => ({ ip: "system" }));
     const corrections = p.updates.filter((u) => u.correction).length;
     // All of it or nothing: one transaction, so a failure can never leave a report half applied.
     try {
-      await db.$transaction(
+      await ledgerTransaction(
+        p.updates.map((u) => u.sale.userId),
         async (tx) => {
+          // The agents are locked now: a payment recorded since the plan was made would change a clawback.
+          if (p.clawbacks.length && !sameClawbacks(await clawbacksFor(p.updates, tx), p.clawbacks)) throw new ReportChanged();
           // A reference can belong to one sale only (any spelling), checked inside the transaction
           // (and enforced by the unique referenceKey index if another write races this one).
           const newRefs = p.updates.flatMap((u) => (u.setReference ? [u.setReference] : []));
@@ -483,25 +537,30 @@ export async function applyReport(rows: ReportRow[], options: ReportOptions = {}
                 corrections,
                 allowCorrections: opts.allowCorrections,
                 mappedStatuses: Object.keys(opts.statusMap).length,
-                ...(p.clawbacks.length ? { removedShare: p.clawbacks.reduce((n, c) => n + c.removed, 0), toRecover: p.clawbacks.reduce((n, c) => n + c.recover, 0) } : {}),
+                ...(p.clawbacks.length ? { removedShare: p.clawbacks.reduce((n, c) => n + c.removed, 0), toRecover: recover } : {}),
               }).slice(0, 4000),
             },
           });
         },
-        { timeout: 120_000, maxWait: 10_000 },
+        { timeout: 120_000 },
       );
     } catch (e) {
+      if (e instanceof ReportChanged) throw new Error(CHANGED);
       if (e instanceof StaleSale || isReferenceClash(e)) throw new Error("Some sales were changed while the report was being applied, so nothing was changed. Preview the report again.");
       throw e;
     }
     const changed = p.updates.length;
 
     for (const path of ["/sales", "/earnings", "/leaderboard", "/dashboard", "/leads"]) revalidatePath(path);
-    return { updated: changed, unchanged: p.unchanged, held: p.held.length, unmatched: p.unmatched.length, corrections };
+    return {
+      updated: changed, unchanged: p.unchanged, held: p.held.length, unmatched: p.unmatched.length, corrections,
+      recover, recoverAgents: p.clawbacks.filter((c) => c.recover > 0).length,
+    };
   });
 }
 
 class StaleSale extends Error {}
+class ReportChanged extends Error {}
 
 type SaleWrite = { u: Internal; ref: string | null; memory: ApprovalMemory };
 /** Rows per UPDATE statement (about 16 parameters each, well under PostgreSQL's 65,535). */

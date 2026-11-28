@@ -135,6 +135,21 @@ async function checkState(page, ctx) {
   }
   const small = await page.evaluate(targetProbe, { min: MIN_TARGET, allow: SMALL_TARGET_ALLOWLIST });
   for (const s of small) fail(ctx, `tap target under ${MIN_TARGET}px: ${s}`);
+  const squeezed = await page.evaluate(squeezeProbe);
+  for (const s of squeezed) fail(ctx, `text squeezed into a narrow column: ${s}`);
+}
+
+/** Text crushed by a flex sibling: a block of words that is very narrow but very tall (one word or letter per line). */
+function squeezeProbe() {
+  const out = [];
+  for (const el of document.querySelectorAll("main p, main h1, main h2, main h3, main span, main label, main li")) {
+    const text = (el.textContent || "").trim();
+    if (text.length < 20) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.width < 80 && r.height > 160) out.push(`"${text.slice(0, 40)}" is ${Math.round(r.width)}px wide and ${Math.round(r.height)}px tall`);
+    if (out.length >= 5) break;
+  }
+  return out;
 }
 
 async function settle(page) {

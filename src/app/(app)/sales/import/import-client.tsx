@@ -14,7 +14,7 @@ import { SALE_STATUSES, SALE_STATUS_LABEL, SALE_STATUS_TONE, type SaleStatus } f
 import { detectReportColumns, type ReportField } from "@/lib/report-columns";
 import { formatINR, formatNum, monthKey, monthLabel, plural } from "@/lib/format";
 import { totalsGap, type Totals } from "@/lib/gromo-report";
-import { applyReport, previewReport, type Preview, type ReportRow } from "./actions";
+import { applyReport, previewReport, type ApplyResult, type Preview, type ReportRow } from "./actions";
 import { CreateSaleDialog } from "./create-sale-dialog";
 
 const FIELDS: { key: ReportField; label: string; hint: string }[] = [
@@ -38,7 +38,7 @@ export function ReportImport() {
   const [data, setData] = useState<Record<string, string>[]>([]);
   const [map, setMap] = useState<Record<FieldKey, string>>({ reference: "", phone: "", status: "", payout: "", product: "", date: "" });
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [done, setDone] = useState<{ updated: number; unchanged: number; held: number; unmatched: number; corrections: number } | null>(null);
+  const [done, setDone] = useState<ApplyResult | null>(null);
   const [statusMap, setStatusMap] = useState<Record<string, Choice>>({});
   const [allowCorrections, setAllowCorrections] = useState(false);
   /** Unmatched rows the admin turned into sales in this session (row number → sale id). */
@@ -92,10 +92,12 @@ export function ReportImport() {
 
   const doApply = () =>
     start(async () => {
-      const res = await applyReport(rows, { statusMap, allowCorrections });
+      if (!preview) return;
+      const res = await applyReport(rows, { statusMap, allowCorrections }, preview.fingerprint);
       if (!res.ok) return void toast.error(res.error);
       setDone(res.data);
-      toast.success(`${plural(res.data.updated, "sale")} updated`);
+      const r = res.data;
+      toast.success(`${plural(r.updated, "sale")} updated${r.recover > 0 ? `. ${formatINR(r.recover)} to recover from ${plural(r.recoverAgents, "agent")}` : ""}`);
     });
 
   const reset = () => {
@@ -119,6 +121,7 @@ export function ReportImport() {
           <p className="mt-1 text-sm text-fg-muted">
             {plural(done.updated, "sale")} updated, {formatNum(done.unchanged)} already up to date, {formatNum(done.held)} held back, {formatNum(done.unmatched)} not matched.
             {done.corrections > 0 && <> {plural(done.corrections, "decided sale")} corrected.</>}
+            {done.recover > 0 && <> {formatINR(done.recover)} is now overpaid and to be recovered from {plural(done.recoverAgents, "agent")} (see Earnings).</>}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <Link href="/sales" className={buttonClass("primary")}>View sales</Link>

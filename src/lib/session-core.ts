@@ -76,3 +76,54 @@ export function newTwoStepDeadline(now: number): Date {
 export function recentlyConfirmed(reauthAt: Date | null | undefined, now: number): boolean {
   return !!reauthAt && now - reauthAt.getTime() < REAUTH_WINDOW_MS && reauthAt.getTime() <= now + 60_000;
 }
+
+/** How many times an admin may press "Remind me tomorrow" on the required setup page (reset when two-step is turned on). */
+export const TWO_STEP_MAX_POSTPONES = 3;
+/** One "Remind me tomorrow": the app opens again for 24 hours. */
+export const TWO_STEP_POSTPONE_MS = 86_400_000;
+/** In its last days the reminder banner cannot be hidden. */
+export const TWO_STEP_BANNER_LOCK_MS = 2 * 86_400_000;
+/** Cookie that hides the two-step reminder banner for the rest of the day on this device (value: the day). */
+export const TWO_STEP_BANNER_COOKIE = "gcrm_2s_later";
+
+/** The calendar day in India (YYYY-MM-DD), so "for today" ends at midnight IST wherever the server runs. */
+export function indiaDay(now: number): string {
+  return new Date(now + 5.5 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** The pages that show the two-step reminder banner: the dashboard and Settings only. */
+export function showsTwoStepBanner(path: string | null | undefined): boolean {
+  return /^\/(dashboard|settings)\/?$/.test(path ?? "");
+}
+
+/**
+ * Whether the "Turn on two-step sign-in" banner shows on this page: only on the dashboard and
+ * Settings, and not after "Remind me tomorrow" was pressed today, except in the last 2 days.
+ */
+export function twoStepBannerState(
+  dueAt: Date | null | undefined,
+  path: string | null | undefined,
+  hiddenDay: string | null | undefined,
+  now: number,
+): { show: boolean; canHide: boolean } {
+  if (!dueAt) return { show: false, canHide: false };
+  const here = showsTwoStepBanner(path);
+  const canHide = dueAt.getTime() - now > TWO_STEP_BANNER_LOCK_MS;
+  if (!here) return { show: false, canHide };
+  if (canHide && hiddenDay === indiaDay(now)) return { show: false, canHide };
+  return { show: true, canHide };
+}
+
+/** Download routes behind "Confirm it's you", with the page to go back to and what the file holds. */
+const EXPORT_ROUTES: Record<string, { back: string; holds: string; backLabel: string }> = {
+  "/api/leads/export": { back: "/leads", holds: "every customer's full phone number", backLabel: "Back to leads" },
+  "/api/earnings/export": { back: "/earnings", holds: "every agent's payout and dues", backLabel: "Back to payouts" },
+};
+
+/** For "Confirm it's you": when `next` is a download, where "back" goes (same filters) and what the file holds. */
+export function exportTarget(next: string): { back: string; holds: string; backLabel: string } | null {
+  const q = next.indexOf("?");
+  const path = q === -1 ? next : next.slice(0, q);
+  const r = EXPORT_ROUTES[path];
+  return r ? { ...r, back: r.back + (q === -1 ? "" : next.slice(q)) } : null;
+}

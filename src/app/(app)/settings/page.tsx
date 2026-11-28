@@ -6,6 +6,7 @@ import { getSetting } from "@/lib/settings";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/misc";
 import { ROLE_LABEL } from "@/lib/constants";
+import { approxIp, deviceName, isMobileAgent } from "@/lib/device";
 import { ProfileForm, PasswordForm, SessionsCard, AgencyForm, TemplatesManager, PurgeForm, EraseCustomer } from "./settings-client";
 import { TwoStepCard } from "./two-step-client";
 
@@ -28,7 +29,7 @@ export default async function SettingsPage() {
   const isAdmin = user.role === "ADMIN";
   const [me, sessions, twoStep, currentHash] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: user.id }, select: { name: true, phone: true, email: true } }),
-    db.session.findMany({ where: { userId: user.id, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } }),
+    db.session.findMany({ where: { userId: user.id, expiresAt: { gt: new Date() } }, orderBy: { lastSeenAt: "desc" } }),
     twoStepStatus(user.id),
     currentSessionHash(),
   ]);
@@ -59,16 +60,19 @@ export default async function SettingsPage() {
           </div>
         )}
         <div className="min-w-0 lg:col-span-2">
-          <Section icon={Monitor} title="Active devices" description="Devices where you are signed in">
+          <Section id="devices" icon={Monitor} title="Signed-in devices" description="Every phone and computer where your account is signed in">
             <SessionsCard
-              sessions={sessions.map((s) => ({
-                id: s.id,
-                current: s.tokenHash === currentHash,
-                ip: s.ip,
-                userAgent: s.userAgent,
-                createdAt: s.createdAt.toISOString(),
-                expiresAt: s.expiresAt.toISOString(),
-              }))}
+              sessions={sessions
+                .map((s) => ({
+                  id: s.id,
+                  current: s.tokenHash === currentHash,
+                  device: deviceName(s.userAgent),
+                  mobile: isMobileAgent(s.userAgent),
+                  ip: approxIp(s.ip),
+                  createdAt: s.createdAt.toISOString(),
+                  lastSeenAt: s.lastSeenAt.toISOString(),
+                }))
+                .sort((a, b) => Number(b.current) - Number(a.current))}
             />
           </Section>
         </div>

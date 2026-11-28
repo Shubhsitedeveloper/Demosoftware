@@ -2,8 +2,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { createSaleFromRow } from "@/app/(app)/sales/import/create-actions";
-import { applyReport } from "@/app/(app)/sales/import/actions";
-import { asCurrent, freshPhone, makeLead, makeProduct, makeUser, signInAs, uid } from "./fixtures";
+
+import { applyAsPreviewed, asCurrent, freshPhone, makeLead, makeProduct, makeUser, signInAs, uid } from "./fixtures";
 
 let admin: Awaited<ReturnType<typeof makeUser>>;
 let agent: Awaited<ReturnType<typeof makeUser>>;
@@ -83,7 +83,7 @@ describe("applyReport", () => {
     const ref = `APP-${uid()}`.toUpperCase();
     const sale = await openSale(ref);
 
-    const first = unwrap(await applyReport([{ reference: ref.toLowerCase(), status: "Approved", payout: "1800", date: "2026-10-10" }]));
+    const first = unwrap(await applyAsPreviewed([{ reference: ref.toLowerCase(), status: "Approved", payout: "1800", date: "2026-10-10" }]));
     expect(first).toMatchObject({ updated: 1, unmatched: 0 });
     let s = await db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     expect(s).toMatchObject({ status: "APPROVED", earning: 1800, agentPayout: 1260, source: "REPORT" });
@@ -91,20 +91,20 @@ describe("applyReport", () => {
     expect(await db.auditLog.count({ where: { action: "sale.report_import", userId: admin.id } })).toBe(1);
 
     // Re-applying the same file changes nothing.
-    expect(unwrap(await applyReport([{ reference: ref, status: "Approved", payout: "1800", date: "2026-10-10" }]))).toMatchObject({ updated: 0, unchanged: 1 });
+    expect(unwrap(await applyAsPreviewed([{ reference: ref, status: "Approved", payout: "1800", date: "2026-10-10" }]))).toMatchObject({ updated: 0, unchanged: 1 });
 
     // A decided sale is held unless corrections are allowed.
-    expect(unwrap(await applyReport([{ reference: ref, status: "Rejected" }]))).toMatchObject({ updated: 0, held: 1 });
+    expect(unwrap(await applyAsPreviewed([{ reference: ref, status: "Rejected" }]))).toMatchObject({ updated: 0, held: 1 });
     expect((await db.sale.findUniqueOrThrow({ where: { id: sale.id } })).status).toBe("APPROVED");
 
-    expect(unwrap(await applyReport([{ reference: ref, status: "Rejected" }], { allowCorrections: true }))).toMatchObject({ updated: 1, corrections: 1 });
+    expect(unwrap(await applyAsPreviewed([{ reference: ref, status: "Rejected" }], { allowCorrections: true }))).toMatchObject({ updated: 1, corrections: 1 });
     s = await db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     expect(s).toMatchObject({ status: "REJECTED", earning: 0, agentPayout: 0 });
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "sale.report", entityId: sale.id }, orderBy: { createdAt: "desc" } });
     expect(JSON.parse(log.meta!)).toMatchObject({ from: "APPROVED", to: "REJECTED", previousEarning: 1800 });
 
     // Approved again without a payout in the row: the earlier GroMo amount comes back.
-    unwrap(await applyReport([{ reference: ref, status: "Approved" }], { allowCorrections: true }));
+    unwrap(await applyAsPreviewed([{ reference: ref, status: "Approved" }], { allowCorrections: true }));
     s = await db.sale.findUniqueOrThrow({ where: { id: sale.id } });
     expect(s).toMatchObject({ status: "APPROVED", earning: 1800, agentPayout: 1260 });
   });
@@ -114,7 +114,7 @@ describe("applyReport", () => {
     const sale = await openSale(ref);
     const known = `APP-${uid()}`.toUpperCase();
     const other = await openSale(known);
-    const r = await applyReport([
+    const r = await applyAsPreviewed([
       { reference: known, status: "Approved", payout: "1000" },
       { reference: ref, status: "With the bank team" },
     ]);
@@ -127,7 +127,7 @@ describe("applyReport", () => {
     const refs = [`APP-${uid()}`, `APP-${uid()}`].map((r) => r.toUpperCase());
     const sales = await Promise.all(refs.map(openSale));
     const rows = refs.map((reference) => ({ reference, status: "Approved", payout: "1000" }));
-    const results = await Promise.all([applyReport(rows), applyReport(rows)]);
+    const results = await Promise.all([applyAsPreviewed(rows), applyAsPreviewed(rows)]);
     // Either both succeed (the second finds nothing left to do) or the loser is told to preview again.
     for (const r of results) if (!r.ok) expect(r.error).toMatch(/Preview the report again|try again/i);
     expect(results.some((r) => r.ok && r.data.updated === 2)).toBe(true);

@@ -198,7 +198,7 @@ export function CreateSaleDialog({ rowNumber, row, options, onClose, onCreated }
           <Field
             label="Card"
             htmlFor="cs-product"
-            error={cardTaken ? "This customer already has a sale for this card (usually an earlier application). One customer can have one sale per card. Check that sale in Sales." : undefined}
+            error={cardTaken ? "This customer already has a sale for this card without a GroMo reference. This row is probably that application: add the reference to that sale in Sales, then import the report again." : undefined}
             hint={choices.productId ? "Matched from the card name in the report." : "The card name in the report did not match one card. Choose it."}
           >
             <Select id="cs-product" value={productId} onChange={(e) => setProductId(e.target.value)} disabled={pending}>

@@ -7,6 +7,7 @@ import { db } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { clientInfo } from "./request";
 import { throttleClear, throttleCleanup, throttleRelease, throttleSlot, throttleTake } from "./throttle";
+import { pruneAuditLog } from "./audit-retention";
 import { failureAudit, minutesText } from "./attempts";
 import {
   isSecureCookieEnv,
@@ -48,6 +49,10 @@ export type CurrentUser = {
   twoStepDueAt?: Date | null;
   /** Past that date: the app is closed (except two-step setup) until it is turned on. */
   twoStepOverdue?: boolean;
+  /** "Remind me tomorrow" presses used since two-step was last on (see TWO_STEP_MAX_POSTPONES). */
+  twoStepPostpones?: number;
+  /** This request's session row: security alerts from this same session are not shown back to it. */
+  sessionId?: string;
 };
 
 const TWO_STEP_OVERDUE = "Two-step sign-in is now required for admin accounts. Open Settings and turn it on to continue.";
@@ -68,8 +73,8 @@ export async function createSession(userId: string) {
   const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000);
   // Signing in with the password (and code) counts as a fresh "Confirm it's you" for this session.
   await db.session.create({ data: { tokenHash: sha256(token), userId, expiresAt, ip, userAgent, reauthAt: new Date() } });
-  // housekeeping: drop expired sessions and counters
-  await Promise.all([db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } }), throttleCleanup()]).catch(() => {});
+  // housekeeping: drop expired sessions and counters, and audit entries past their retention (once a day)
+  await Promise.all([db.session.deleteMany({ where: { expiresAt: { lt: new Date() } } }), throttleCleanup(), pruneAuditLog().catch(() => 0)]).catch(() => {});
   const jar = await cookies();
   const secure = secureCookie();
   const name = sessionCookieName(secure);
@@ -138,6 +143,7 @@ async function loadUser(touch: boolean): Promise<CurrentUser | null> {
   return {
     id: u.id, name: u.name, email: u.email, role: u.role as Role, leaderId: u.leaderId, payoutShare: u.payoutShare, mustChangePassword: u.mustChangePassword,
     twoStepDueAt, twoStepOverdue: twoStepOverdue(twoStepDueAt, Date.now(), { TWO_STEP_REQUIRED: process.env.TWO_STEP_REQUIRED }),
+    twoStepPostpones: u.twoStepPostpones, sessionId: session.id,
   };
 }
 

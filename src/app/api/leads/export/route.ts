@@ -1,10 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentUser, sessionRecentlyConfirmed } from "@/lib/auth";
-import { canExport } from "@/lib/access";
+import { exportGate } from "@/lib/export-gate";
 import { db } from "@/lib/db";
 import { leadPhone } from "@/lib/leads";
 import { audit } from "@/lib/audit";
-import { spendQuota } from "@/lib/quota";
 import { csvLine } from "@/lib/csv";
 import { LEAD_STATUS_LABEL, type LeadStatus } from "@/lib/constants";
 import { buildLeadWhere } from "@/app/(app)/leads/_list/where";
@@ -19,19 +17,12 @@ const MAX_ROWS = 500_000;
 const HEADER = ["Name", "Phone", "City", "Monthly income", "Employment", "CIBIL", "Age", "Existing cards", "Source", "Status", "Score", "Score label", "Agent", "Next follow-up", "Do not call", "Consent", "Consent date", "Consent source", "Created"];
 
 export async function GET(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canExport(user)) return NextResponse.json({ error: "Only an admin can export leads" }, { status: 403 });
-  // Step-up: every full phone number is in this file, so a session alone is not enough. Without a
-  // password confirmation in the last 10 minutes the browser is sent to "Confirm it's you", which
-  // comes back here. (A plain link, so a redirect works; nothing is counted or logged until then.)
-  if (!(await sessionRecentlyConfirmed())) {
-    const url = req.nextUrl.clone();
-    url.pathname = "/settings/confirm";
-    url.search = `?next=${encodeURIComponent(req.nextUrl.pathname + req.nextUrl.search)}`;
-    return NextResponse.redirect(url, 303);
-  }
-  if (!(await spendQuota(`export:${user.id}`, 1, 10, 10 * 60_000)).ok) return NextResponse.json({ error: "Too many exports. Please try again later." }, { status: 429 });
+  // Step-up and quota (src/lib/export-gate.ts): every full phone number is in this file, so a
+  // session alone is not enough. Without a password confirmation in the last 10 minutes the browser
+  // is sent to "Confirm it's you", which comes back here.
+  const gate = await exportGate(req, "Only an admin can export leads");
+  if ("response" in gate) return gate.response;
+  const { user } = gate;
 
   const sp = Object.fromEntries(req.nextUrl.searchParams.entries());
   const where = buildLeadWhere(sp);

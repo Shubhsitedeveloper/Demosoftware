@@ -220,7 +220,7 @@ function TwoStepOffDialog({ row, meTwoStep, onDone }: { row: TeamRow; meTwoStep:
       onClose={onDone}
       className="sm:max-w-md"
       title="Turn off two-step sign-in?"
-      description={`${row.name} will sign in with only their password and is signed out on all devices. Do this only after confirming with them in person or on a call that they lost their phone and recovery codes.`}
+      description={`${row.name} is signed out on all devices${row.role === "ADMIN" ? " and must set up two-step sign-in again, on their new phone, when they next sign in" : " and will sign in with only their password"}. Do this only after confirming with them in person or on a call that they lost their phone and recovery codes.`}
       footer={
         <>
           <Button type="button" variant="outline" onClick={onDone} disabled={pending} data-autofocus>Cancel</Button>

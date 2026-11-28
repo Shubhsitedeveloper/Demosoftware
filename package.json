@@ -10,7 +10,6 @@
     "start": "next start",
     "lint": "tsc --noEmit",
     "lint:eslint": "eslint .",
-    "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "node scripts/db-sync.mjs",
     "db:seed": "tsx prisma/seed.ts",
